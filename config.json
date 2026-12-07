@@ -1,0 +1,197 @@
+{
+  "host": "127.0.0.1",
+  "port": 8787,
+  "brainDir": "C:/path/to/your/notes/wiki",
+  "ollama": {
+    "url": "http://127.0.0.1:11435",
+    "model": "qwen3:4b-instruct",
+    "arabicModel": "hf.co/mradermacher/Nile-Chat-4B-GGUF:Q4_K_M",
+    "keepAlive": "2h",
+    "firstWordSeconds": 60,
+    "previousModel": "qwen3:8b"
+  },
+  "myVoice": {
+    "enabled": false,
+    "host": "127.0.0.1",
+    "port": 10201,
+    "speakerWav": "voice/my-voice",
+    "localModel": "qwen3:4b-instruct",
+    "engine": "voxcpm",
+    "promptWav": "voice/my-voice-mic/mic-01.wav",
+    "promptTextFile": "data/voice-eval/mic-01.txt",
+    "fallbackEngine": "egtts"
+  },
+  "stt": {
+    "host": "127.0.0.1",
+    "port": 10300,
+    "language": ""
+  },
+  "tts": {
+    "host": "127.0.0.1",
+    "port": 10200,
+    "voice": "en_US-lessac-medium",
+    "arabicVoice": "ar_JO-kareem-medium",
+    "egyptianTts": {
+      "host": "127.0.0.1",
+      "port": 10201,
+      "enabled": false
+    },
+    "voices": [
+      {
+        "id": "en_US-lessac-medium",
+        "label": "English, US, calm (Lessac)"
+      },
+      {
+        "id": "en_US-amy-medium",
+        "label": "English, US, bright (Amy)"
+      },
+      {
+        "id": "en_US-ryan-high",
+        "label": "English, US, male, clear (Ryan)"
+      },
+      {
+        "id": "en_GB-alan-medium",
+        "label": "English, UK, male (Alan)"
+      },
+      {
+        "id": "en_GB-jenny_dioco-medium",
+        "label": "English, UK, female (Jenny)"
+      },
+      {
+        "id": "ar_JO-kareem-medium",
+        "label": "Arabic, male (Kareem)"
+      },
+      {
+        "id": "ar_JO-kareem-low",
+        "label": "Arabic, male, faster (Kareem low)"
+      }
+    ]
+  },
+  "cloudLlm": {
+    "enabled": true,
+    "provider": "groq",
+    "baseUrl": "https://api.groq.com/openai/v1",
+    "keyFile": "secrets/Groq.txt",
+    "model": "openai/gpt-oss-120b",
+    "fallbackModels": [
+      "qwen/qwen3.8-27b",
+      "openai/gpt-oss-20b"
+    ],
+    "firstAnswerSeconds": 10,
+    "previous": {
+      "provider": "gemini",
+      "model": "gemini-3.1-flash-lite",
+      "keyFile": "secrets/gemini_key.txt"
+    }
+  },
+  "cloudStt": {
+    "enabled": true,
+    "provider": "groq",
+    "keyFile": "secrets/Groq.txt",
+    "model": "whisper-large-v3",
+    "previous": {
+      "provider": "elevenlabs-scribe",
+      "model": "scribe_v1"
+    }
+  },
+  "cloudTts": {
+    "enabled": false,
+    "provider": "elevenlabs",
+    "keyFile": "secrets/elevenlabs_key.txt",
+    "voiceId": "iP95p4xoKVk53GoZ742B",
+    "model": "eleven_multilingual_v2",
+    "monthlyCharLimit": 10000,
+    "voices": [
+      {
+        "id": "edge:ar-EG-SalmaNeural",
+        "label": "Woman: Salma, Egyptian (Microsoft, free)"
+      },
+      {
+        "id": "edge:ar-EG-ShakirNeural",
+        "label": "Man: Shakir, Egyptian (Microsoft, free)"
+      },
+      {
+        "id": "iP95p4xoKVk53GoZ742B",
+        "label": "Man: Chris (warm, casual)"
+      },
+      {
+        "id": "onwK4e9ZLuTAKqWW03F9",
+        "label": "Man: Daniel (steady, adult)"
+      },
+      {
+        "id": "nPczCjzI2devNBz1zQrb",
+        "label": "Man: Brian (deep, calm)"
+      },
+      {
+        "id": "EXAVITQu4vr4xnSDxMaL",
+        "label": "Woman: Sarah (mature, confident)"
+      },
+      {
+        "id": "Xb7hH8MSUJpSbSDYk0k2",
+        "label": "Woman: Alice (clear, adult)"
+      },
+      {
+        "id": "XrExE9yKIg1WjnnlVkGX",
+        "label": "Woman: Matilda (warm, professional)"
+      }
+    ]
+  },
+  "homeAssistant": {
+    "url": "",
+    "tokenFile": "secrets/ha_token.txt"
+  },
+  "search": {
+    "provider": "groq",
+    "searxngUrl": "http://127.0.0.1:8888",
+    "model": "openai/gpt-oss-120b",
+    "keyFile": "secrets/Groq.txt",
+    "note": "DuckDuckGo blocks automated searches since 2026-11; Groq browser_search is used."
+  },
+  "cloud": {
+    "model": "claude-sonnet-5-5",
+    "keyFile": "secrets/anthropic_key.txt",
+    "monthlyLimit": 100
+  },
+  "privateNames": [],
+  "notesFile": "data/notes.md",
+  "auditFile": "data/audit.jsonl",
+  "tagline": "",
+  "clearVoice": {
+    "arabic": "en-US-AndrewMultilingualNeural",
+    "english": "en-US-AndrewMultilingualNeural",
+    "note": "Cloud mode: Microsoft Edge voices (clear, fast; the answer text goes to Microsoft). Private mode: Piper on this computer.",
+    "choices": {
+      "andrew": "en-US-AndrewMultilingualNeural",
+      "shakir": "ar-EG-ShakirNeural",
+      "salma": "ar-EG-SalmaNeural",
+      "ava": "en-US-AvaMultilingualNeural"
+    }
+  },
+  "listening": {
+    "endSilenceMs": 800,
+    "note": "Pause (ms) that ends your turn. Was 1200. If EV cuts you in the middle of a sentence, use 1000 or 1200."
+  },
+  "egyptianVoice": {
+    "enabled": true,
+    "host": "127.0.0.1",
+    "port": 10202,
+    "speaker": "karim",
+    "steps": 16,
+    "note": "VoiceTut-TTS (local, GPU, about 2.2 GB). Voice chosen by the owner: Karim."
+  },
+  "brainPush": {
+    "enabled": false,
+    "days": 30,
+    "note": "Off by default. When on: every N days copy data/learned into your notes wiki, with a git commit in that vault."
+  },
+  "facts": {
+    "enabled": true,
+    "cloudSearch": true,
+    "cloudAutoSearch": true,
+    "kiwix": {
+      "url": "http://127.0.0.1:8090",
+      "timeoutMs": 4000
+    },
+    "note": "No guessing (2026-12-05). Private: fact questions are answered only from offline Wikipedia (kiwix-serve on port 8090) or family memory, then checked; else EV says it is not sure. Cloud: fact and live questions use Groq web search. enabled=false turns it all off. cloudAutoSearch=false brings back the Accept card for live questions in Cloud mode. Optional: \"books\": {\"ar\": \"<name>\", \"en\": \"<name>\"}; without it EV reads the names from kiwix."
+  }
+}

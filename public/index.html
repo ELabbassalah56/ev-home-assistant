@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Home Office Assistant</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Home Office Assistant</h1>
+    <div id="modeBox">
+      <div id="modeSwitch" role="group" aria-label="Mode">
+        <button id="modePrivate" class="on" title="Everything stays on this computer">&#128274; Private</button>
+        <button id="modeCloud" title="Better quality: cloud hearing, answers and voice">&#9729; Cloud</button>
+      </div>
+      <span id="modeBadge">Private: all on this computer</span>
+      <span id="credit" hidden></span>
+    </div>
+    <button id="voiceBtn" class="secondary" title="Full-screen voice conversation">🎙 Voice mode</button>
+    <button id="memoryBtn" class="secondary" title="Facts the assistant remembers (kept on this computer)">🧠 Memory</button>
+    <button id="newChat" class="secondary" title="Clear this chat and start again">＋ New chat</button>
+    <div id="status" aria-live="polite">
+      <span class="dot" id="st-llm">Model</span>
+      <span class="dot" id="st-brain">Brain</span>
+      <span class="dot" id="st-stt">Ears</span>
+      <span class="dot" id="st-tts">Voice</span>
+    </div>
+  </header>
+
+  <main id="log" aria-live="polite"></main>
+
+  <footer>
+    <div class="row">
+      <textarea id="input" rows="2" dir="auto" placeholder="Type or speak, in English or Arabic. Start with 'private' to keep it on this computer."></textarea>
+      <button id="send" title="Send (Enter)">Send</button>
+      <button id="mic" title="Speak">🎤</button>
+    </div>
+    <div class="row opts">
+      <label hidden><input type="checkbox" id="speak" checked> Speak answers</label>
+      <label hidden><input type="checkbox" id="handsfree"> Conversation mode (listen again after each answer)</label>
+      <label hidden>Mic <select id="micDev"><option value="">Default</option></select></label>
+      <label title="EV listens quietly on this computer for 'Hey EV' / 'هاي إيفي'. Nothing leaves this computer and nothing is saved until you say it."><input type="checkbox" id="wakeOn"> 👂 Hey EV</label>
+      <label>I speak <select id="lang"><option value="ar">Arabic</option><option value="en">English</option><option value="">Auto</option></select></label>
+      <label hidden title="Who is talking to the assistant. It changes the grammar of the answer, not the voice.">I am <select id="who"><option value="auto">Auto (from voice)</option><option value="man">Man</option><option value="woman">Woman</option><option value="child">Child</option></select></label>
+      <label hidden title="The voice the assistant speaks with">Assistant voice <select id="voice"></select></label>
+      <label hidden>Speed <input type="range" id="rate" min="0.7" max="1.4" step="0.05" value="1"> <span id="rateVal">1.0×</span></label>
+      <span id="state"></span>
+    </div>
+  </footer>
+  <dialog id="memDlg" aria-label="Memory">
+    <h2>🧠 What I remember</h2>
+    <p class="hint">These facts stay on this computer (data/memory.json). Private mode uses all of them.
+      Cloud mode uses only the facts with "Cloud OK" ticked.</p>
+    <ul id="memList"></ul>
+    <div class="row">
+      <input id="memText" dir="auto" maxlength="300" placeholder="New fact, for example: My son is 6 and likes cats.">
+      <button id="memAdd">Add</button>
+    </div>
+    <div class="row end"><button id="memClose" class="secondary">Close</button></div>
+  </dialog>
+  <div id="voiceScreen" role="dialog" aria-modal="true" aria-label="Voice mode" data-state="idle" hidden>
+    <div id="vTop"><span id="vBadge">Private: on this computer</span></div>
+    <canvas id="face" hidden aria-hidden="true"></canvas>
+    <div id="vCenter">
+      <div id="orb" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div id="vStatus" aria-live="polite">Tap to talk</div>
+      <div id="vErr"></div>
+      <div id="vText">
+        <div id="vYou" dir="auto" hidden></div>
+        <div id="vAi" dir="auto" hidden></div>
+      </div>
+    </div>
+    <div id="vBottom">
+      <button id="vTalk" aria-label="Tap to talk">🎤</button>
+      <button id="vClose" aria-label="Close voice mode" title="Close (Esc)">✕</button>
+    </div>
+  </div>
+  <script src="face.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+# Voice services for the laptop. The Pi uses the same images (see docs/pi-migration.md).
+# Ports bind to 127.0.0.1 only, so nothing on the network can reach them.
+# The first start downloads the Whisper model and the Piper voice into ./models.
+services:
+  whisper:
+    image: rhasspy/wyoming-whisper
+    command: --model small-int8 --language en
+    ports: ["127.0.0.1:10300:10300"]
+    volumes: ["./models/whisper:/data"]
+    restart: unless-stopped
+
+  piper:
+    image: rhasspy/wyoming-piper
+    command: --voice en_US-lessac-medium
+    ports: ["127.0.0.1:10200:10200"]
+    volumes: ["./models/piper:/data"]
+    restart: unless-stopped

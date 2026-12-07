@@ -1,0 +1,23 @@
+# Keys and tokens: never commit
+secrets/
+*.key
+.env
+
+# Personal data, logs and recordings
+data/
+logs/
+voice/*.wav
+voice/*.m4a
+voice/*.mp3
+voice/my-voice*/
+*.wav
+*.mp3
+*.m4a
+
+# Large downloads
+models/
+kiwix/
+.venv*/
+backup-*/
+__pycache__/
+node_modules/
