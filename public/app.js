@@ -667,7 +667,8 @@ function saveChat() {
 // What goes to the server. Cloud mode never sends: a Private message from an EARLIER visit (restored after a reload),
 // or a message that switched you to Private because it looked personal. Everything else works as before.
 function chatToSend() {
-  return history.filter(m => mode !== 'cloud' || !(m.personal || (m.restored && m.mode !== 'cloud')))
+  // Cloud mode never gets: personal turns, Private turns from an earlier visit, or answers written from brain notes.
+  return history.filter(m => mode !== 'cloud' || !(m.personal || m.route === 'brain' || (m.restored && m.mode !== 'cloud')))
     .slice(-30).map(m => ({ role: m.role, content: m.content }));
 }
 function hello() { addMsg('assistant', 'Hello. Ask me anything. I look in your brain first. I ask you before I do anything or send anything out of this network.'); }

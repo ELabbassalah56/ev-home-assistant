@@ -79,11 +79,13 @@ function fakeBrain(hit) {
 }
 const noLearned = { docs: [], ensure: async () => {}, search: () => [] };
 
-async function make({ brainHit = false, facts = false } = {}) {
+async function make({ brainHit = false, facts = false, memoryFacts = true } = {}) {
   const base = await fs.mkdtemp(path.join(dir, 'a-'));
   const memory = new Memory(path.join(base, 'memory.json'));
-  await memory.add(MEMORY_SECRET, false);
-  await memory.add(MEMORY_CLOUD_OK, true);
+  if (memoryFacts) {
+    await memory.add(MEMORY_SECRET, false);
+    await memory.add(MEMORY_CLOUD_OK, true);
+  }
   const cfg = {
     ollama: { url: ollamaUrl, model: 'fake-local', keepAlive: '1m' },
     cloudLlm: { enabled: true, provider: 'groq', model: 'fake-cloud' },
@@ -116,10 +118,14 @@ test('Private: any mode text except exactly "cloud" is private', async () => {
 });
 
 test('Private: a fact question with no offline source says "not sure" and sends nothing', async () => {
-  const { a, gate } = await make({ facts: true });
+  const { a, gate } = await make({ facts: true, memoryFacts: false });
   const r = await ask(a, 'What is the capital of Australia?');
   assert.deepEqual(gate.calls, []);
-  assert.ok(r.offer === undefined || r.offer.optional, 'a search offer must be an optional button');
+  assert.equal(r.unsure, true);
+  assert.ok(r.offer, 'no search button');
+  assert.equal(r.offer.optional, true, 'the search offer must be an optional button (a spoken yes does not start it)');
+  assert.equal((await ask(a, 'yes', 'private', [{ role: 'user', content: 'What is the capital of Australia?' }, { role: 'assistant', content: r.reply }])).route === 'search', false);
+  assert.deepEqual(gate.calls, []);
   assert.deepEqual(outside, []);
 });
 
@@ -165,6 +171,19 @@ test('Cloud: brain notes never leave this computer', async () => {
   const r = await ask(a, 'What does my thread note say?', 'cloud');
   assert.equal(r.by, 'local');
   assert.ok(!allSent(gate).includes('BRAIN-SECRET'), 'brain text was sent to the cloud');
+});
+
+test('Cloud: a brain answer from an earlier turn is not sent as chat history', async () => {
+  const { a, gate } = await make({ brainHit: true });
+  const first = await ask(a, 'What does my thread note say?', 'cloud');
+  assert.equal(first.by, 'local');
+  // The model may repeat the note in its answer. Here the fake answer is fixed, so put brain text in it.
+  a.localOnly.add(first.reply);
+  const r = await ask(a, 'Tell me a fun fact about the sea and the fish that live there', 'cloud', [
+    { role: 'user', content: 'What does my thread note say?' }, { role: 'assistant', content: first.reply }]);
+  assert.equal(r.by, 'groq');
+  const sent = gate.calls.find(c => c.fn === 'cloudChatStream');
+  assert.ok(!sent.messages.some(m => m.role === 'assistant' && m.content === first.reply), 'the brain answer went to the cloud');
 });
 
 test('Cloud: personal words switch to Private and stay local', async () => {
