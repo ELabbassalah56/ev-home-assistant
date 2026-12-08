@@ -31,6 +31,9 @@ import { guessSpeaker } from './lib/pitch.mjs';
 import { scheduleBrainPush } from './lib/brainpush.mjs';
 import { matchWake, dropLeadingWake } from './lib/wake.mjs';
 import { Memory } from './lib/memory.mjs';
+import { sameOrigin } from './lib/guard.mjs';
+import { ModeSwitch } from './lib/mode.mjs';
+import { backupData } from './lib/safefile.mjs';
 
 const baseDir = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(await fs.readFile(path.join(baseDir, 'config.json'), 'utf8'));
@@ -85,26 +88,10 @@ function pickLanguage(lang) {
   return ['en', 'ar'].includes(lang) ? lang : cfg.stt.language;
 }
 
-// Private is the default. A request may use the cloud ONLY when it asks for "cloud" AND the server's own
-// switch is on Cloud. The switch changes only by POST /api/mode (the Cloud button, after a confirm), it
-// starts as Private when the server starts, and it goes back to Private after 30 minutes without cloud use.
-// So a page (or a second window) that sends "cloud" by mistake can not send anything out. (Privacy bug 2026-12-05:
-// a page that showed Private sent cloud requests.)
-let serverMode = 'private', lastCloudUse = 0;
-const CLOUD_IDLE_MS = 30 * 60 * 1000;
-function cloudSwitchOn() {
-  if (serverMode === 'cloud' && Date.now() - lastCloudUse > CLOUD_IDLE_MS) {
-    serverMode = 'private';
-    console.log('[privacy] 30 minutes without cloud use: back to Private.');
-  }
-  return serverMode === 'cloud';
-}
-const isCloud = mode => {
-  if (mode !== 'cloud') return false;
-  if (!cloudSwitchOn()) return false;
-  lastCloudUse = Date.now();
-  return true;
-};
+// The one Private/Cloud switch (see lib/mode.mjs). Private is the default.
+const modeSwitch = new ModeSwitch();
+const cloudSwitchOn = () => modeSwitch.on();
+const isCloud = mode => modeSwitch.allows(mode);
 
 // GPU memory (8 GB) is full when the local model, Whisper and the Karim voice are all loaded. Then Windows moves
 // data to shared memory and the voice and hearing become very slow. Cloud mode answers with Groq, so it does not
@@ -128,7 +115,7 @@ function logRequest(req, info) {
   const line = JSON.stringify({ time: new Date().toISOString(), client, tab, ...info }) + '\n';
   fs.mkdir(path.join(baseDir, 'logs'), { recursive: true })
     .then(() => fs.appendFile(path.join(baseDir, 'logs', 'requests.log'), line)).catch(() => {});
-  if (info.mode === 'private' && info.by && info.by !== 'local') console.log(`[PRIVACY] Private request answered by ${info.by}!`);
+  if (info.mode === 'private' && info.by && !['local', 'app'].includes(info.by) && !info.approved) console.log(`[PRIVACY] Private request answered by ${info.by}!`);
   if ((info.firstMs ?? info.totalMs) > 15000) console.log(`[slow] ${info.path} first ${info.firstMs} ms, total ${info.totalMs} ms (${info.model || info.by})`);
 }
 
@@ -386,6 +373,8 @@ function openAiReply(result, model, stream, res) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://local');
+  // Only our own page may POST (chat, approve, mode, memory ...). See lib/guard.mjs.
+  if (req.method === 'POST' && !sameOrigin(req.headers)) return json(res, 403, { error: 'not allowed' });
   try {
     if (req.method === 'GET' && !url.pathname.startsWith('/api') && !url.pathname.startsWith('/v1')) {
       const name = url.pathname === '/' ? 'index.html' : path.basename(url.pathname);
@@ -418,8 +407,7 @@ const server = http.createServer(async (req, res) => {
         const origin = req.headers.origin;
         if (origin && origin !== `http://${req.headers.host}`) return json(res, 403, { error: 'not allowed' });
         const b = JSON.parse(await readBody(req, 1000));
-        serverMode = b.mode === 'cloud' ? 'cloud' : 'private';
-        if (serverMode === 'cloud') lastCloudUse = Date.now();
+        const serverMode = modeSwitch.set(b.mode);
         const client = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
         console.log(`[privacy] mode set to ${serverMode} by ${client}`);
         logRequest(req, { path: 'mode', mode: serverMode });
@@ -458,7 +446,10 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/approve') {
       const { id, approve, mode } = JSON.parse(await readBody(req));
-      return json(res, 200, await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode) }));
+      const t0 = Date.now();
+      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode) });
+      logRequest(req, { path: 'approve', mode: cloudSwitchOn() ? 'cloud' : 'private', approved: Boolean(approve), by: r.by, route: r.route, totalMs: Date.now() - t0 });
+      return json(res, 200, r);
     }
 
     if (req.method === 'POST' && url.pathname === '/api/stt') {
@@ -632,6 +623,8 @@ server.listen(cfg.port, cfg.host, () => {
   // Every 30 days the saved answers go into the brain wiki (owner's wish). See lib/brainpush.mjs.
   if (cfg.brainPush?.enabled) scheduleBrainPush({ learnedDir, wikiDir: cfg.brainDir, pushedDir: path.join(baseDir, 'data', 'learned-pushed'),
     stateFile: path.join(baseDir, 'data', 'brain-push.json'), days: cfg.brainPush.days || 30, onPushed: () => { brain.builtAt = 0; learned.builtAt = 0; } });
+  // One copy a day of memory, notes, saved answers and settings in data/backups/ (newest 7 days kept).
+  backupData(baseDir).then(d => d && console.log(`[backup] saved ${path.relative(baseDir, d)}`)).catch(err => console.log(`[backup] failed: ${err.message}`));
   warmUp().catch(() => {});
   gate.edgeWorker().catch(() => {});   // start the clear-voice helper now, so the first answer speaks sooner
   // The owner's own voice is the default voice: load it right away (it takes about 1.5 minutes).
