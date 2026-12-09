@@ -63,7 +63,8 @@ const HALLUCINATIONS = [
   /welcome (back )?to (this|my|our|the) (video|channel)/i, /in this video/i, /see you (in the )?next (video|time)/i,
 ];
 
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml',
+  '.png': 'image/png', '.ico': 'image/x-icon', '.ttf': 'font/ttf' };
 
 function readBody(req, limit = 20 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
