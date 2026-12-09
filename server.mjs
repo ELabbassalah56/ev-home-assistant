@@ -18,6 +18,7 @@
 //   POST /v1/chat/completions   OpenAI-compatible entry point (for Home Assistant and other front ends)
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Brain } from './lib/brain.mjs';
@@ -41,6 +42,17 @@ import { backupData, writeFileAtomic } from './lib/safefile.mjs';
 
 const baseDir = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(await fs.readFile(path.join(baseDir, 'config.json'), 'utf8'));
+
+// Errors nobody caught go to logs/server-crash.log, so a stopped server can be explained later (the window closes).
+// A failed promise is logged and the server keeps running; a thrown error stops it (start.ps1 starts it again).
+function logCrash(kind, err) {
+  const line = `${new Date().toISOString()} ${kind}: ${err?.stack || err}
+`;
+  console.error(line);
+  try { mkdirSync(path.join(baseDir, 'logs'), { recursive: true }); appendFileSync(path.join(baseDir, 'logs', 'server-crash.log'), line); } catch { /* nothing more to do */ }
+}
+process.on('unhandledRejection', err => logCrash('unhandled promise error', err));
+process.on('uncaughtException', err => { logCrash('crash', err); process.exit(1); });
 // Wake words: your own list from Settings, or the default ("يا رفيق", "رفيق", "Hey Rafiq").
 const wakeFile = path.join(baseDir, 'data', 'wake-words.json');
 let wakeWords = cleanWakeWords(JSON.parse(await fs.readFile(wakeFile, 'utf8').catch(() => 'null'))?.words) || DEFAULT_WAKE_WORDS;
@@ -465,9 +477,10 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/approve') {
-      const { id, approve, mode } = JSON.parse(await readBody(req));
+      const { id, approve, mode, voice } = JSON.parse(await readBody(req));
       const t0 = Date.now();
-      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode) });
+      // voice: the yes/no came from the 3.5 s listening window, not a tap (never enough in Private mode).
+      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode), byVoice: Boolean(voice) });
       logRequest(req, { path: 'approve', mode: cloudSwitchOn() ? 'cloud' : 'private', approved: Boolean(approve), by: r.by, route: r.route, totalMs: Date.now() - t0 });
       return json(res, 200, r);
     }

@@ -1,0 +1,101 @@
+// Web search upgrade (owner's choices 9 Dec): date in queries, spoken search answers, no repeats on follow-ups,
+// speech cleanup, Cloud-only voice yes/no, and a server that never approves Private outbound cards by voice.
+// Run: node --test tests/unit/   (offline: the gate is fake)
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { today, datedQuery } from '../../lib/dates.mjs';
+import { searchPrompt } from '../../lib/gate.mjs';
+import { Assistant, previousAnswer } from '../../lib/assistant.mjs';
+
+const read = p => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
+const page = new Function(`${read('../../public/bidi.js')}\n${read('../../public/voice-text.js')}\nreturn { cleanForSpeech, ApprovalWords };`)();
+const D = today(new Date('2026-12-10T10:00:00Z'), 'Africa/Cairo');
+
+test('today words in a search query become the date; news without a date gets it', () => {
+  assert.equal(D.ar, '10 ديسمبر 2026');
+  assert.equal(datedQuery('إيه اللي بيحصل في مصر النهارده؟', { news: true, date: D }), 'إيه اللي بيحصل في مصر 10 ديسمبر 2026؟');
+  assert.equal(datedQuery('آخر أخبار مصر اليوم', { news: true, date: D }), 'آخر أخبار مصر 10 ديسمبر 2026');
+  assert.equal(datedQuery('آخر أخبار مصر', { news: true, date: D }), 'آخر أخبار مصر 10 ديسمبر 2026');
+  assert.equal(datedQuery("what's going on in Egypt today", { news: true, date: D }), "what's going on in Egypt 10 December 2026");
+  assert.equal(datedQuery('عاصمة مصر', { news: false, date: D }), 'عاصمة مصر');
+  assert.equal(datedQuery('أخبار مصر 9 ديسمبر 2026', { news: true, date: D }), 'أخبار مصر 9 ديسمبر 2026');
+});
+
+test('the search prompt has the date, the spoken style, and the previous answer for follow-ups', () => {
+  const p = searchPrompt(true, D, 'OLD NEWS');
+  for (const part of ['10 December 2026', '40 to 70 words', 'last 48 hours', 'date of each event', 'student applicants', 'no links', 'OLD NEWS', 'Do not repeat'])
+    assert.ok(p.includes(part), part);
+  assert.ok(!searchPrompt(true, D).includes('Do not repeat'));
+  const history = [
+    { role: 'user', content: 'إيه اللي بيحصل في مصر النهارده؟' },
+    { role: 'assistant', content: 'الحكومة وافقت على مشروع علم الروم.' },
+    { role: 'user', content: 'هل دي كل الأخبار؟' },
+  ];
+  assert.equal(previousAnswer(history, 'هل دي كل الأخبار؟'), 'الحكومة وافقت على مشروع علم الروم.');
+  assert.equal(previousAnswer(history.slice(0, 1), 'إيه اللي بيحصل في مصر النهارده؟'), '');
+});
+
+test('speech text has no list marks or raw links; Arabic says لينك', () => {
+  const said = page.cleanForSpeech('- أول خبر\n• تاني خبر\n1. تالت خبر\nالتفاصيل هنا https://example.com/a');
+  assert.ok(!/^[-•]|^1\./m.test(said), said);
+  assert.ok(said.includes('لينك') && !said.includes('http'));
+  assert.ok(page.cleanForSpeech('Details: https://example.com').includes('a link'));
+  assert.equal(page.cleanForSpeech('الإصدار v2.4.1 جاهز.'), 'الإصدار v2.4.1 جاهز.');
+});
+
+test('the voice yes/no matcher takes only short answers', () => {
+  const m = page.ApprovalWords.match;
+  for (const t of ['موافق', 'أيوة.', 'ايوه', 'آه', 'تمام', 'دور', 'ماشي', 'Yes.', 'OK', 'أيوة تمام']) assert.equal(m(t), 'yes', t);
+  for (const t of ['لأ', 'لا', 'بلاش', 'الغي', 'No.', 'cancel']) assert.equal(m(t), 'no', t);
+  for (const t of ['', 'Thank you.', 'تمام بس ابعتلي الملف الأول', 'لأ موافق', 'موافق على إيه؟ ده كلام كتير']) assert.equal(m(t), null, t);
+});
+
+function setup() {
+  const calls = [];
+  const gate = { groqSearch: async (query, arabic, opts) => { calls.push({ query, opts }); return { answer: 'خبر قصير.', sources: [] }; } };
+  const cfg = { search: { provider: 'groq' }, ollama: { url: 'http://127.0.0.1:9', model: 'none' }, cloudLlm: { enabled: false }, privateNames: [], facts: { enabled: false } };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'rafiq-search-'));
+  const none = { docs: [], ensure: async () => {}, search: () => [] };
+  const a = new Assistant({ cfg, baseDir: dir, brain: none, gate, learned: none });
+  const card = () => a.propose({ type: 'search', summary: 'Search', detail: 'أخبار مصر 10 ديسمبر 2026', payload: { query: 'أخبار مصر 10 ديسمبر 2026', question: 'إيه الأخبار؟', previous: 'OLD' } });
+  return { a, calls, card, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('Private mode: a voice yes never runs a search; the card stays open for a tap', async () => {
+  const s = setup();
+  const c = s.card();
+  const r = await s.a.decide(c.action.id, true, { cloud: false, byVoice: true });
+  assert.equal(s.calls.length, 0);
+  assert.match(r.reply, /لازم تدوس/);
+  assert.ok(s.a.pending.has(c.action.id), 'card still open');
+  const tap = await s.a.decide(c.action.id, true, { cloud: false });
+  assert.equal(tap.route, 'search');
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].opts.previous, 'OLD');
+  s.done();
+});
+
+test('Cloud mode: a voice yes runs the search, a typed "دور" approves, "بلاش" rejects with nothing sent', async () => {
+  const s = setup();
+  const r = await s.a.decide(s.card().action.id, true, { cloud: true, byVoice: true });
+  assert.equal(r.route, 'search');
+  s.card();
+  const typed = await s.a.handle([{ role: 'user', content: 'دور' }], null, { mode: 'cloud' });
+  assert.equal(typed.route, 'search');
+  s.card();
+  const no = await s.a.handle([{ role: 'user', content: 'بلاش' }], null, { mode: 'cloud' });
+  assert.equal(no.route, 'rejected');
+  assert.equal(s.calls.length, 2);
+  s.done();
+});
+
+test('the page shows a clear message when the server cannot be reached', () => {
+  const src = read('../../public/app.js');
+  const fn = src.slice(src.indexOf('function friendlyError'), src.indexOf('\n}', src.indexOf('function friendlyError')) + 2);
+  const friendlyError = new Function(`${fn}\nreturn friendlyError;`)();
+  assert.match(friendlyError(new TypeError('Failed to fetch')), /restarting/);
+  assert.equal(friendlyError(new Error('model not found')), 'model not found');
+});

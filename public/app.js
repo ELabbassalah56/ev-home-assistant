@@ -56,6 +56,12 @@ async function refreshCredit(fresh = false) {
 }
 
 function setState(t) { $('state').textContent = t; }
+// "Failed to fetch" means the page could not reach Rafiq's server (it stopped or is starting again).
+function friendlyError(e) {
+  return e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+    ? 'Rafiq is not reachable right now. It may be restarting: wait a few seconds and try again. | رفيق مش متاح دلوقتي، ممكن يكون بيعيد التشغيل. استنى ثواني وجرب تاني.'
+    : e.message;
+}
 
 // ---------- Speed check: stage timers ----------
 // Each turn: end of speech -> text ready (ears) -> first word (brain) -> first sound (mouth).
@@ -182,6 +188,7 @@ function addCard(action) {
   const card = document.createElement('div');
   card.className = 'card';
   card.dataset.id = action.id;
+  card.dataset.type = action.type;
   card.innerHTML = '<div class="what"></div><code></code><button class="yes">Approve</button><button class="secondary no">Reject</button>';
   card.querySelector('.what').textContent = action.summary;
   card.querySelector('code').textContent = action.detail;
@@ -218,9 +225,67 @@ async function handleResult(res, alreadySpoken = false) {
   await speech.finished();
   turnMark('done'); turnReport(res.route);
   if (mode === 'cloud' && $('speak').checked) refreshCredit(true);
+  if (res.action) { voiceApproval(res.action); return; }
   // Wait a moment after the voice stops, so the microphone does not hear the end of the answer.
   if ($('handsfree').checked) setTimeout(startListening, 700);
 }
+
+// Cloud mode only (owner's choice 9 Dec): after Rafiq asks "تحب أدور على النت على …؟", the microphone listens
+// 3.5 s for a short yes or no. Yes: the search runs. No, silence or other talk: nothing is sent.
+// Private mode never opens this window: a card that sends data out needs a tap there (the server checks it too).
+const VOICE_APPROVAL_MS = 3500;
+async function voiceApproval(action) {
+  if (mode !== 'cloud' || !['search', 'cloud'].includes(action.type) || !$('speak').checked || !statusCache.stt) return;
+  if (rec?.wake) cancelListening();
+  if (rec || busy || starting) return;
+  let r;
+  try { r = await openRig(); await withTimeout(r.ctx.resume(), 3000, 'the audio did not start'); } catch { return; }
+  if (rec || busy) return;
+  const chunks = [];
+  const me = { ctx: r.ctx, chunks, approval: true, onAudio: e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))) };
+  rec = me;
+  earcon(true); face.state('listening');
+  setState('👂 قول "موافق" أو "لأ"… | Say yes or no…');
+  await new Promise(done => setTimeout(done, VOICE_APPROVAL_MS));
+  if (rec !== me) return;   // a tap, or another listening session, took over
+  releaseRec();
+  if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;   // already tapped
+  let text = '';
+  try {
+    setState('writing down…');
+    const resp = await fetch(`/api/stt?lang=ar&mode=${mode}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: toPcm16(chunks, r.ctx.sampleRate).buffer, signal: AbortSignal.timeout(15000) });
+    text = (await resp.json()).text || '';
+  } catch { /* not heard: treated as no */ }
+  setState('');
+  if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
+  await approve(action.id, ApprovalWords.match(text) === 'yes', true);
+}
+
+// A soft, slow two-note sound while an approved web search runs. Settings: "Thinking sound" (on by default).
+// Silent when "Speak answers" is off. Made here with WebAudio: no sound file, nothing downloaded.
+const thinking = {
+  timer: null,
+  beat() {
+    try {
+      const ctx = getAudioCtx(), t = ctx.currentTime;
+      for (const [f, at] of [[523, 0], [659, 0.22]]) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + at);
+        g.gain.exponentialRampToValueAtTime(0.035, t + at + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.6);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t + at); o.stop(t + at + 0.65);
+      }
+    } catch { /* no audio yet */ }
+  },
+  start() {
+    if (this.timer || !$('speak').checked || !$('thinkSound').checked) return;
+    this.beat();
+    this.timer = setInterval(() => this.beat(), 1800);
+  },
+  stop() { clearInterval(this.timer); this.timer = null; },
+};
 
 // Streams the answer: text shows while the model writes, and each finished sentence goes to the voice at once.
 async function send(text, spoken = false) {
@@ -300,24 +365,30 @@ async function send(text, spoken = false) {
     await handleResult(result || { error: 'no answer' }, streamed);
   } catch (e) {
     busy = false;
-    addMsg('assistant', `Error: ${e.message}`); face.state('error', e.message);
+    addMsg('assistant', `Error: ${friendlyError(e)}`); face.state('error', friendlyError(e));
   } finally { busy = false; setState(''); face.done(); }
 }
 
-async function approve(id, yes) {
+// voice: the answer came from the listening window, not a tap (the server refuses it for Private outbound cards).
+async function approve(id, yes, voice = false) {
   if (busy) return;
+  if (rec?.approval) releaseRec();   // a tap during the listening window ends the window
+  const type = document.querySelector(`.card[data-id="${id}"]`)?.dataset.type;
   busy = true; setState(yes ? 'working…' : '');
   closeCards();
+  if (yes && type === 'search') thinking.start();
   try {
-    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode }) });
+    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode, voice }) });
+    thinking.stop();
     busy = false;
     await handleResult(await r.json());
-  } finally { busy = false; setState(''); }
+  } catch (e) {
+    addMsg('assistant', `Error: ${friendlyError(e)}`); face.state('error', friendlyError(e));
+  } finally { thinking.stop(); busy = false; setState(''); }
 }
 
 // ---------- Speaking (Piper on this computer, one sentence at a time) ----------
 let speakingAudio = null;
-function cleanForSpeech(t) { return Mizaj.stripMarks(t).replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[*_#`>|]/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link'); }
 
 // Speech queue: Piper starts on each sentence as soon as it is added; sentences play in order.
 const speech = {
@@ -490,7 +561,7 @@ async function stopListening(useIt = true) {
     setState('');
     if (error) { face.state('error', error); return addMsg('assistant', `Speech error: ${error}`); }
     if (text && !isEcho(text)) send(text, true); else face.done();
-  } catch (e) { setState(''); face.state('error', e.message); addMsg('assistant', `Speech error: ${e.message}`); }
+  } catch (e) { setState(''); face.state('error', friendlyError(e)); addMsg('assistant', `Speech error: ${friendlyError(e)}`); }
 }
 
 // Join the pieces. If the browser did not give 16 kHz, resample to 16 kHz (the server expects it).
@@ -659,6 +730,8 @@ const store = { get: k => { try { return localStorage.getItem(k); } catch { retu
                 set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
 // Start fresh (9 Dec): voice and speed saved by older pages are dropped; new choices use "rafiq-" names.
 for (const k of ['voice', 'voice-cloud', 'rate']) { try { localStorage.removeItem(k); } catch { /* private window */ } }
+$('thinkSound').checked = store.get('rafiq-think-sound') !== 'off';
+$('thinkSound').onchange = () => store.set('rafiq-think-sound', $('thinkSound').checked ? 'on' : 'off');
 // Two voice lists: local Piper voices (Private) and ElevenLabs voices (Cloud). Each mode remembers its own choice.
 let voiceLists = null;
 function fillVoices() {

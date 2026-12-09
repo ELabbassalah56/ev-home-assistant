@@ -37,8 +37,8 @@ test('the mizaj-lite rules stay short (about 150 tokens)', () => {
 });
 
 test('the page strips marks before speaking and loads the fixer', () => {
-  const app = fs.readFileSync(new URL('../../public/app.js', import.meta.url), 'utf8');
+  const speechText = fs.readFileSync(new URL('../../public/voice-text.js', import.meta.url), 'utf8');
   const html = fs.readFileSync(new URL('../../public/index.html', import.meta.url), 'utf8');
-  assert.match(app, /function cleanForSpeech\(t\) \{ return Mizaj\.stripMarks\(t\)/);
-  assert.ok(html.indexOf('bidi.js') > 0 && html.indexOf('bidi.js') < html.indexOf('app.js'));
+  assert.ok(speechText.includes('return Mizaj.stripMarks(t)'));
+  assert.ok(html.indexOf('bidi.js') > 0 && html.indexOf('bidi.js') < html.indexOf('voice-text.js') && html.indexOf('voice-text.js') < html.indexOf('app.js'));
 });

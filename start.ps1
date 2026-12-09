@@ -70,4 +70,13 @@ if ((Test-Path $kiwixExe) -and $zims.Count -and -not (PortOpen 8090)) {
 
 # 3. The assistant.
 Start-Process 'http://127.0.0.1:8787'
-node server.mjs
+# If the server stops (a crash, or it was stopped to load an update), start it again. Close this window to stop Rafiq.
+# The reason is in logs/server-crash.log. Another Rafiq already on port 8787: stop here, do not start a second one.
+while ($true) {
+  node server.mjs
+  $code = $LASTEXITCODE
+  Start-Sleep 3
+  if (PortOpen 8787) { Write-Host 'Another Rafiq is already running on port 8787. This window can be closed.'; break }
+  Add-Content -Encoding utf8 logs/server-crash.log "$(Get-Date -Format s) server stopped (exit code $code), starting it again"
+  Write-Host "Rafiq stopped (exit code $code). Starting it again..."
+}
