@@ -624,6 +624,8 @@ $('voiceBtn').onclick = openVoice;
 // Voice and speed: remembered in this browser only.
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } },
                 set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+// Start fresh (9 Dec): voice and speed saved by older pages are dropped; new choices use "rafiq-" names.
+for (const k of ['voice', 'voice-cloud', 'rate']) { try { localStorage.removeItem(k); } catch { /* private window */ } }
 // Two voice lists: local Piper voices (Private) and ElevenLabs voices (Cloud). Each mode remembers its own choice.
 let voiceLists = null;
 function fillVoices() {
@@ -633,7 +635,7 @@ function fillVoices() {
   const sel = $('voice');
   sel.length = 0;
   for (const v of list) sel.add(new Option(v.label, v.id));
-  const saved = store.get(cloud ? 'voice-cloud' : 'voice');
+  const saved = store.get(cloud ? 'rafiq-voice-cloud' : 'rafiq-voice');
   const fallback = list.some(v => v.id === 'clear') ? 'clear' : (cloud ? voiceLists.cloudDefault : voiceLists.default);
   sel.value = list.some(v => v.id === saved) ? saved : fallback;
   sel.title = cloud ? 'Cloud voices speak Arabic and English.' : 'Arabic answers always use the Arabic voice.';
@@ -641,7 +643,7 @@ function fillVoices() {
 let endSilenceMs = 800;
 fetch('/api/voices').then(r => r.json()).then(v => { voiceLists = v; if (v.endSilenceMs) endSilenceMs = v.endSilenceMs; fillVoices(); });
 $('voice').onchange = async () => {
-  store.set(mode === 'cloud' ? 'voice-cloud' : 'voice', $('voice').value);
+  store.set(mode === 'cloud' ? 'rafiq-voice-cloud' : 'rafiq-voice', $('voice').value);
   if ($('voice').value === 'my-voice') {
     // Your own voice is made on this computer. The first time, the model needs about 1.5 minutes to load.
     const s = await (await fetch('/api/voices')).json().catch(() => ({}));
@@ -655,11 +657,11 @@ $('voice').onchange = async () => {
   speak(mode === 'cloud' ? 'أهلاً، ده صوتي الجديد. This is my new voice.' : 'This is my new voice.');
 };
 const showRate = () => ($('rateVal').textContent = `${Number($('rate').value).toFixed(2)}×`);
-$('rate').value = store.get('rate') || '1';
+$('rate').value = store.get('rafiq-rate') || '1';
 showRate();
 $('lang').value = store.get('lang') || 'ar';
 $('lang').onchange = () => store.set('lang', $('lang').value);
-$('rate').oninput = () => { showRate(); store.set('rate', $('rate').value); };
+$('rate').oninput = () => { showRate(); store.set('rafiq-rate', $('rate').value); };
 
 // Microphone choice. A Bluetooth headset in "hands-free" mode gives phone-quality sound, which Whisper hears badly.
 async function fillMics() {
@@ -784,13 +786,10 @@ $('who').onchange = () => store.set('who', $('who').value);
 // Cloud voices and "My voice" sound smoother when the answer is spoken in big pieces, not sentence by sentence.
 function onePiece() { return $('voice').value === 'my-voice'; }   // other voices: sentence by sentence, the first one starts at once
 
-// Simple page (owner's wish): answers are always spoken, always with the clear voice at normal speed,
-// in Private and Cloud mode. Saved "voice", "voice-cloud" and "rate" choices are ignored. Voice and Speed are hidden in Settings.
-const SIMPLE = { voice: 'clear', rate: '1' };
+// Answers are always spoken. Voice and Speed are in Settings and saved as "rafiq-voice", "rafiq-voice-cloud"
+// and "rafiq-rate"; until you pick, it is the clear voice at 1.00x. Old "voice"/"voice-cloud"/"rate" are ignored.
 function applySimple() {
   $('speak').checked = true;
-  $('rate').value = SIMPLE.rate;
-  if ([...$('voice').options].some(o => o.value === SIMPLE.voice)) $('voice').value = SIMPLE.voice;
 }
 const _fillVoices = fillVoices;
 fillVoices = function () { _fillVoices(); applySimple(); };
