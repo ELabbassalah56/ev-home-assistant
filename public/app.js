@@ -784,10 +784,13 @@ $('who').onchange = () => store.set('who', $('who').value);
 // Cloud voices and "My voice" sound smoother when the answer is spoken in big pieces, not sentence by sentence.
 function onePiece() { return $('voice').value === 'my-voice'; }   // other voices: sentence by sentence, the first one starts at once
 
-// Answers are always spoken. Voice and speed are now available in the Settings popover
-// and the browser remembers the user's choice. The default voice is the clear local voice.
+// Simple page (owner's wish): answers are always spoken, always with the clear voice at normal speed,
+// in Private and Cloud mode. Saved "voice", "voice-cloud" and "rate" choices are ignored. Voice and Speed are hidden in Settings.
+const SIMPLE = { voice: 'clear', rate: '1' };
 function applySimple() {
   $('speak').checked = true;
+  $('rate').value = SIMPLE.rate;
+  if ([...$('voice').options].some(o => o.value === SIMPLE.voice)) $('voice').value = SIMPLE.voice;
 }
 const _fillVoices = fillVoices;
 fillVoices = function () { _fillVoices(); applySimple(); };
