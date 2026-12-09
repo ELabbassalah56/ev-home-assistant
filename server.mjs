@@ -609,7 +609,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'GET' && url.pathname === '/api/voices') {
       // "My voice" is local, so it is offered in both lists.
-      const mine = [{ id: CLEAR_VOICE, label: 'Clear voice (Egyptian Arabic + English)' }, ...(cfg.myVoice?.enabled ? [{ id: MY_VOICE, label: 'My voice (local, from my recording)' }] : [])];
+      const mine = [{ id: CLEAR_VOICE, label: 'Karim — Egyptian (Arabic + English)' }, ...(cfg.myVoice?.enabled ? [{ id: MY_VOICE, label: 'My voice (local, from my recording)' }] : [])];
       return json(res, 200, {
         voices: [...mine, ...cfg.tts.voices], default: cfg.tts.voice,
         cloudVoices: [...mine, ...(cfg.cloudTts?.voices || [])], cloudDefault: cfg.cloudTts?.voiceId,
