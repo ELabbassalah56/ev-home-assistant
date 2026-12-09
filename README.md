@@ -36,6 +36,9 @@ One small Node service with **no npm packages**: `server.mjs` and `lib/`. The we
 
 More detail: `docs/how-it-works.md`, `docs/architecture-pi5.md`, `docs/no-guessing.md`.
 
+The current product review, name recommendation and future engineering plan are in
+`docs/ROADMAP.md`. The web interface uses the Rafiq logo in `public/logo.svg`.
+
 ## Requirements
 
 - Windows 10/11, Node.js 22 or newer, Python 3.12, an NVIDIA GPU with 8 GB (RTX 4070 laptop tested).

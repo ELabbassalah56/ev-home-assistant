@@ -3,71 +3,122 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rafiq · رفيق</title>
-  <meta name="theme-color" content="#1B1B1B">
-  <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="icon" href="favicon.ico" sizes="32x32">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <meta name="theme-color" content="#6657e8">
+  <title>Rafiq — رفيق | Your private home companion</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>
-    <h1 class="brand"><picture><source srcset="rafiq-mark-inverse.svg" media="(prefers-color-scheme: dark)"><img src="rafiq-mark.svg" alt="" width="36" height="36"></picture><span class="en">Rafiq</span><span class="ar" lang="ar">رفيق</span></h1>
-    <div id="modeBox">
-      <div id="modeSwitch" role="group" aria-label="Mode">
-        <button id="modePrivate" class="on" title="Everything stays on this computer">&#128274; Private</button>
-        <button id="modeCloud" title="Better quality: cloud hearing, answers and voice">&#9729; Cloud</button>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Rafiq home">
+        <img class="brand-mark" src="logo.svg" alt="" width="44" height="44">
+        <span class="brand-copy">
+          <strong>Rafiq <span lang="ar" dir="rtl">رفيق</span></strong>
+          <small>Your private home companion</small>
+        </span>
+      </a>
+
+      <div class="topbar-actions">
+        <div id="modeBox">
+          <div id="modeSwitch" role="group" aria-label="Privacy mode">
+            <button id="modePrivate" class="on" title="Everything stays on this computer">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>
+              <span>Private</span>
+            </button>
+            <button id="modeCloud" title="Use cloud hearing, answers and voice">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18a5 5 0 1 1 1.5-9.8A6 6 0 0 1 20 10.5 3.8 3.8 0 0 1 19 18H7Z"/></svg>
+              <span>Cloud</span>
+            </button>
+          </div>
+          <span id="modeBadge">Private · on this computer</span>
+          <span id="credit" hidden></span>
+        </div>
+        <button id="voiceBtn" class="button button-primary" title="Open full-screen voice conversation">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15a4 4 0 0 0 4-4V6a4 4 0 0 0-8 0v5a4 4 0 0 0 4 4Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M9 21h6"/></svg>
+          <span>Voice mode</span>
+        </button>
+        <button id="memoryBtn" class="button button-icon" title="What Rafiq remembers" aria-label="Open memory">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 4.5A3.5 3.5 0 0 0 6 8a3.5 3.5 0 0 0-1 6.85V16a3 3 0 0 0 5 2.24M14.5 4.5A3.5 3.5 0 0 1 18 8a3.5 3.5 0 0 1 1 6.85V16a3 3 0 0 1-5 2.24M9.5 4.5V18M14.5 4.5V18M9.5 9H7m7.5 0H17m-7.5 5H7m7.5 0H17"/></svg>
+        </button>
+        <button id="newChat" class="button button-icon" title="Start a new chat" aria-label="New chat">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
       </div>
-      <span id="modeBadge">Private: all on this computer</span>
-      <span id="credit" hidden></span>
-    </div>
-    <button id="voiceBtn" class="secondary" title="Full-screen voice conversation">🎙 Voice mode</button>
-    <button id="memoryBtn" class="secondary" title="Facts the assistant remembers (kept on this computer)">🧠 Memory</button>
-    <button id="newChat" class="secondary" title="Clear this chat and start again">＋ New chat</button>
-    <div id="status" aria-live="polite">
-      <span class="dot" id="st-llm">Model</span>
-      <span class="dot" id="st-brain">Brain</span>
-      <span class="dot" id="st-stt">Ears</span>
-      <span class="dot" id="st-tts">Voice</span>
-    </div>
-  </header>
+    </header>
 
-  <main id="log" aria-live="polite"></main>
+    <section class="statusbar" aria-label="System status">
+      <div id="status" aria-live="polite">
+        <span class="dot" id="st-llm">Model</span>
+        <span class="dot" id="st-brain">Brain</span>
+        <span class="dot" id="st-stt">Ears</span>
+        <span class="dot" id="st-tts">Voice</span>
+      </div>
+      <span class="privacy-note"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 4.5 6v5.5c0 4.6 3.1 7.8 7.5 9.5 4.4-1.7 7.5-4.9 7.5-9.5V6L12 3Z"/><path d="m9 12 2 2 4-4"/></svg>No account · Your data stays yours</span>
+    </section>
 
-  <footer>
-    <div class="row">
-      <textarea id="input" rows="2" dir="auto" placeholder="Talk to Rafiq: type or speak, in English or Arabic. Start with 'private' to keep it on this computer."></textarea>
-      <button id="send" title="Send (Enter)">Send</button>
-      <button id="mic" title="Speak">🎤</button>
-    </div>
-    <div class="row opts">
+    <main id="log" aria-live="polite" aria-label="Conversation"></main>
+
+    <footer class="composer-wrap">
+      <div class="composer">
+        <div class="composer-input">
+          <textarea id="input" rows="1" dir="auto" aria-label="Message Rafiq" placeholder="Ask Rafiq anything… | اسأل رفيق أي حاجة"></textarea>
+          <div class="composer-actions">
+            <button id="mic" class="icon-button mic-button" title="Speak" aria-label="Speak">🎤</button>
+            <button id="send" class="send-button" title="Send (Enter)" aria-label="Send message">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 14-7-3 14-4-5-7-2Z"/><path d="m12 14 7-9"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="row opts">
+          <label class="field"><span>I speak</span><select id="lang"><option value="ar">العربية</option><option value="en">English</option><option value="">Auto</option></select></label>
+          <label class="wake-toggle" title="Rafiq listens locally for 'Hey EV'. Nothing is saved until the wake phrase."><input type="checkbox" id="wakeOn"><span class="toggle-track" aria-hidden="true"></span><span>Hey EV</span></label>
+          <details class="settings">
+            <summary title="Voice and microphone settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg><span>Settings</span></summary>
+            <div class="settings-panel">
+              <label>Microphone <select id="micDev"><option value="">Default microphone</option></select></label>
+              <label>Assistant voice <select id="voice"></select></label>
+              <label class="speed-label">Speed <input type="range" id="rate" min="0.7" max="1.4" step="0.05" value="1"> <output id="rateVal">1.00×</output></label>
+              <label class="check-label" title="Who is talking. It changes Arabic grammar, not the voice.">Address me as <select id="who"><option value="auto">Auto</option><option value="man">Man</option><option value="woman">Woman</option><option value="child">Child</option></select></label>
+            </div>
+          </details>
+          <span id="state" aria-live="polite"></span>
+        </div>
+        <p class="composer-hint">Enter to send · Shift + Enter for a new line · Actions always ask first</p>
+      </div>
       <label hidden><input type="checkbox" id="speak" checked> Speak answers</label>
-      <label hidden><input type="checkbox" id="handsfree"> Conversation mode (listen again after each answer)</label>
-      <label hidden>Mic <select id="micDev"><option value="">Default</option></select></label>
-      <label title="EV listens quietly on this computer for 'Hey EV' / 'هاي إيفي'. Nothing leaves this computer and nothing is saved until you say it."><input type="checkbox" id="wakeOn"> 👂 Hey EV</label>
-      <label>I speak <select id="lang"><option value="ar">Arabic</option><option value="en">English</option><option value="">Auto</option></select></label>
-      <label hidden title="Who is talking to the assistant. It changes the grammar of the answer, not the voice.">I am <select id="who"><option value="auto">Auto (from voice)</option><option value="man">Man</option><option value="woman">Woman</option><option value="child">Child</option></select></label>
-      <label hidden title="The voice the assistant speaks with">Assistant voice <select id="voice"></select></label>
-      <label hidden>Speed <input type="range" id="rate" min="0.7" max="1.4" step="0.05" value="1"> <span id="rateVal">1.0×</span></label>
-      <span id="state"></span>
-    </div>
-  </footer>
+      <label hidden><input type="checkbox" id="handsfree"> Conversation mode</label>
+    </footer>
+  </div>
+
   <dialog id="memDlg" aria-label="Memory">
-    <h2>🧠 What I remember</h2>
-    <p class="hint">These facts stay on this computer (data/memory.json). Private mode uses all of them.
-      Cloud mode uses only the facts with "Cloud OK" ticked.</p>
-    <ul id="memList"></ul>
-    <div class="row">
-      <input id="memText" dir="auto" maxlength="300" placeholder="New fact, for example: My son is 6 and likes cats.">
-      <button id="memAdd">Add</button>
+    <div class="dialog-heading">
+      <img src="logo.svg" alt="" width="38" height="38">
+      <div><h2>What Rafiq remembers</h2><p class="hint">Facts in <code>data/memory.json</code> on this computer. Cloud uses only facts you mark “Cloud OK”.</p></div>
     </div>
-    <div class="row end"><button id="memClose" class="secondary">Close</button></div>
+    <ul id="memList"></ul>
+    <div class="row memory-add">
+      <input id="memText" dir="auto" maxlength="300" placeholder="e.g. My son is 6 and likes cats">
+      <button id="memAdd" class="button button-primary">Add fact</button>
+    </div>
+    <div class="row end"><button id="memClose" class="button button-secondary">Done</button></div>
   </dialog>
-  <div id="voiceScreen" role="dialog" aria-modal="true" aria-label="Voice mode" data-state="idle" hidden>
-    <div id="vTop"><span class="vBrand"><picture><source srcset="rafiq-mark-inverse.svg" media="(prefers-color-scheme: dark)"><img src="rafiq-mark.svg" alt="" width="28" height="28"></picture>Rafiq</span><span id="vBadge">Private: on this computer</span></div>
+
+  <div id="voiceScreen" role="dialog" aria-modal="true" aria-label="Voice conversation" data-state="idle" hidden>
+    <div id="vTop">
+      <div class="voice-brand"><img src="logo.svg" alt=""><span>Rafiq <b lang="ar" dir="rtl">رفيق</b></span></div>
+      <span id="vBadge">Private · on this computer</span>
+    </div>
     <canvas id="face" hidden aria-hidden="true"></canvas>
     <div id="vCenter">
-      <div id="orb" aria-hidden="true"><i></i><i></i><i></i><svg class="orbFace" viewBox="0 0 96 96"><circle cx="36" cy="40" r="7.5"/><circle cx="60" cy="40" r="7.5"/><path d="M29.2 54.2A4.5 4.5 0 0 1 35.6 53.8Q48 64 60.4 53.8A4.5 4.5 0 0 1 66.8 60.2Q48 76.5 29.2 60.2A4.5 4.5 0 0 1 29.2 54.2Z"/></svg></div>
+      <div class="orb-stage">
+        <div class="orbit orbit-one" aria-hidden="true"></div>
+        <div class="orbit orbit-two" aria-hidden="true"></div>
+        <div id="orb" role="button" tabindex="0" aria-label="Tap to talk">
+          <i></i><i></i><i></i>
+          <span class="orb-core"></span>
+        </div>
+      </div>
       <div id="vStatus" aria-live="polite">Tap to talk</div>
       <div id="vErr"></div>
       <div id="vText">
@@ -76,8 +127,12 @@
       </div>
     </div>
     <div id="vBottom">
-      <button id="vTalk" aria-label="Tap to talk">🎤</button>
-      <button id="vClose" aria-label="Close voice mode" title="Close (Esc)">✕</button>
+      <span class="voice-hint">Private by default · Interrupt anytime</span>
+      <div class="voice-buttons">
+        <button id="vTalk" aria-label="Tap to talk">🎤</button>
+        <button id="vClose" aria-label="Close voice mode" title="Close (Esc)">✕</button>
+      </div>
+      <span class="voice-hint voice-hint-right">Tap the orb or microphone</span>
     </div>
   </div>
   <script src="face.js"></script>

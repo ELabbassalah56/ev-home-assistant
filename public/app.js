@@ -35,7 +35,7 @@ function setMode(m) {
   document.body.classList.toggle('cloud', mode === 'cloud');
   $('modePrivate').classList.toggle('on', mode === 'private');
   $('modeCloud').classList.toggle('on', mode === 'cloud');
-  $('modeBadge').textContent = mode === 'cloud' ? 'Cloud: better quality, sends data out' : 'Private: all on this computer';
+  $('modeBadge').textContent = mode === 'cloud' ? 'Cloud · sends data out' : 'Private · on this computer';
   $('credit').hidden = mode !== 'cloud';
   if (mode === 'cloud') refreshCredit(); else speech.stop();
   if (typeof fillVoices === 'function') fillVoices();
@@ -114,18 +114,43 @@ function addMsg(role, text, res = {}) {
     }
     div.appendChild(s);
   }
-  // A document or diagram in the answer: a button saves it as a .md file (open it in Obsidian to see the drawing).
+  // A document or diagram in the answer: save it as Markdown (open it in Obsidian to see the drawing).
   if (role !== 'user' && /```|^#{1,3} /m.test(text)) {
-    const b = document.createElement('button');
-    b.className = 'secondary'; b.textContent = '⬇ Save as .md file';
-    b.onclick = () => {
-      const md = text.replace(/^```markdown\n([\s\S]*?)\n```\s*$/m, '$1');   // unwrap an outer ```markdown block
+    const tools = document.createElement('div');
+    tools.className = 'answer-tools';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'secondary';
+    save.textContent = 'Save as .md file';
+    save.onclick = () => {
+      const md = text.replace(/^```markdown\n([\s\S]*?)\n```\s*$/m, '$1');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
-      a.download = `${(text.match(/^#\s+(.+)$/m)?.[1] || 'answer').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 50)}.md`;
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      a.download = `${(text.match(/^#\s+(.+)$/m)?.[1] || 'rafiq-answer').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 50)}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     };
-    div.appendChild(b);
+    tools.appendChild(save);
+    div.appendChild(tools);
+  }
+  if (role !== 'user') {
+    const tools = document.createElement('div');
+    tools.className = 'answer-tools';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'secondary';
+    copy.textContent = 'Copy';
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy'; }, 1400);
+      } catch {
+        copy.textContent = 'Copy failed';
+      }
+    };
+    tools.appendChild(copy);
+    div.appendChild(tools);
   }
   if (res.route) {
     const m = document.createElement('div');
@@ -209,6 +234,7 @@ async function send(text, spoken = false) {
   saveChat();
   addMsg('user', text);
   input.value = '';
+  input.style.height = '42px';
   // Cloud voice: say the first sentence at once, then the rest in ONE piece (smoother, no gaps between sentences).
   let live = null, shown = '', pending = '', streamed = false, firstSaid = false, rest = '';
   // Your own voice is made slower than real time, so it speaks the whole answer as ONE clip (no gaps).
@@ -608,7 +634,8 @@ function fillVoices() {
   sel.length = 0;
   for (const v of list) sel.add(new Option(v.label, v.id));
   const saved = store.get(cloud ? 'voice-cloud' : 'voice');
-  sel.value = list.some(v => v.id === saved) ? saved : (cloud ? voiceLists.cloudDefault : voiceLists.default);
+  const fallback = list.some(v => v.id === 'clear') ? 'clear' : (cloud ? voiceLists.cloudDefault : voiceLists.default);
+  sel.value = list.some(v => v.id === saved) ? saved : fallback;
   sel.title = cloud ? 'Cloud voices speak Arabic and English.' : 'Arabic answers always use the Arabic voice.';
 }
 let endSilenceMs = 800;
@@ -671,7 +698,9 @@ function chatToSend() {
   return history.filter(m => mode !== 'cloud' || !(m.personal || m.route === 'brain' || (m.restored && m.mode !== 'cloud')))
     .slice(-30).map(m => ({ role: m.role, content: m.content }));
 }
-function hello() { addMsg('assistant', 'Hello. Ask me anything. I look in your brain first. I ask you before I do anything or send anything out of this network.'); }
+function hello() {
+  addMsg('assistant', 'Hello, I am Rafiq. Ask me anything. I look in your brain first, and I ask before I do an action or send anything out of this network.');
+}
 function restoreChat() {
   let saved = [];
   try { saved = JSON.parse(store.get(CHAT_KEY) || '[]'); } catch { saved = []; }
@@ -690,7 +719,15 @@ $('newChat').onclick = () => {
   history.length = 0; saveChat();
   log.textContent = '';
   hello();
+  input.focus();
 };
+
+// The composer grows with the text (up to a limit), so Arabic and multi-line messages stay comfortable.
+function growInput() {
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(150, Math.max(42, input.scrollHeight))}px`;
+}
+input.addEventListener('input', growInput);
 restoreChat();
 
 // ---------- Long-term memory (data/memory.json on this computer) ----------
@@ -747,13 +784,10 @@ $('who').onchange = () => store.set('who', $('who').value);
 // Cloud voices and "My voice" sound smoother when the answer is spoken in big pieces, not sentence by sentence.
 function onePiece() { return $('voice').value === 'my-voice'; }   // other voices: sentence by sentence, the first one starts at once
 
-// Simple page (owner's wish): only "I speak" is shown. The voice is always the clear voice,
-// the speed is always normal, and answers are always spoken.
-const SIMPLE = { voice: 'clear', rate: '1' };
+// Answers are always spoken. Voice and speed are now available in the Settings popover
+// and the browser remembers the user's choice. The default voice is the clear local voice.
 function applySimple() {
   $('speak').checked = true;
-  $('rate').value = SIMPLE.rate;
-  if ([...$('voice').options].some(o => o.value === SIMPLE.voice)) $('voice').value = SIMPLE.voice;
 }
 const _fillVoices = fillVoices;
 fillVoices = function () { _fillVoices(); applySimple(); };
