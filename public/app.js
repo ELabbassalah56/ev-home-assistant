@@ -428,7 +428,7 @@ async function startListening(wake = false) {
   let heard = false, silentMs = 0, totalMs = 0, speechMs = 0, noise = 1;
   rec = { ctx, wake, chunks };
   lastMic = `${r.stream.getAudioTracks()[0]?.label || ''} @${ctx.sampleRate}Hz`;   // which microphone really records (for checking)
-  if (wake) setState('👂 Say "Hey EV"…');
+  if (wake) setState('👂 Say "Hey Rafiq"…');
   else { $('mic').classList.add('rec'); setState('listening…'); face.state('listening'); earcon(true); }
   const me = rec;
   rec.onAudio = e => {
@@ -527,7 +527,7 @@ async function checkWake(pcm, endTime) {
     const r = await fetch(`/api/stt?wake=1&lang=${$('lang').value}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: pcm.buffer, signal: AbortSignal.timeout(6000) });
     const w = await r.json();
     // Show what EV heard for a short time, so a miss is easy to see.
-    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "Hey EV"… (heard: ${w.heard.slice(0, 40)})`);
+    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "Hey Rafiq"… (heard: ${w.heard.slice(0, 40)})`);
     if (!w.wake || !wakeOn() || busy) return;
     cancelListening();   // a new quiet listening may have started meanwhile
     lastSpeaker = w.speaker?.kind || 'unknown';
