@@ -1,4 +1,4 @@
-// End-to-end test of "Hey EV" and the speed changes, against the RUNNING assistant (http://127.0.0.1:8787).
+// End-to-end test of the wake words and the speed changes, against the RUNNING assistant (http://127.0.0.1:8787).
 // Run:  node tests/ev-test.mjs        Result: data/ev-test-results.md
 // It speaks test sentences with the assistant's own voice, then sends that audio to the "Hey EV" check,
 // like the page does. It also measures the speed of chat and voice.
@@ -16,10 +16,11 @@ const post = (p, body, type = 'application/json') => fetch(base + p, { method: '
 const secs = t0 => ((performance.now() - t0) / 1000).toFixed(2);
 
 // 1. Unit test of the wake phrase rules (no audio).
-const yes = ['Hey EV', 'Hey, EV, turn on the light.', 'هاي إيفي', 'هاي إيفي، نور المكتب', 'يا إيفي شغل المروحة', 'Hi Evie, how are you?',
-  'Hey, Evie!', 'AEV, what time is it?', 'هاي إيهي، turn on the light.', 'أيه إيهي'];   // real Whisper outputs, 30 Nov
-const no = ['every day is good', 'إيه في إيه', 'Eventually it works', 'TV is on', 'Heavy rain', 'هاي يا باشا', 'ايفون جديد',
-  'أيه إيه؟', 'إيه إيه إيه؟', 'هي فيه نور المكتب', 'Every day I go to work.'];
+// Wake words since 9 Dec: "يا رفيق", "رفيق" (at the start), "Hey Rafiq". "Hey EV" no longer wakes.
+const yes = ['يا رفيق', 'يا رفيقى  الساعة كم؟', 'رفيق نور المكتب', 'Hey Rafiq', 'Hey Rafiq, what time is it?',
+  'Yeah, Rafiq.  الساعة كم؟', 'هي رفيك، what time is it؟'];   // real Whisper outputs for Rafiq's voice, 9 Dec
+const no = ['every day is good', 'إيه في إيه', 'TV is on', 'هاي يا باشا', 'Hey EV', 'هاي إيفي، نور المكتب', 'قول لرفيق',
+  'رفيقي في الشغل طيب', 'شكرا يا رفيق', 'Every day I go to work.'];
 let unitBad = 0;
 for (const t of yes) if (!matchWake(t)) { unitBad++; say(`UNIT FAIL (should wake): ${t}`); }
 for (const t of no) if (matchWake(t)) { unitBad++; say(`UNIT FAIL (should NOT wake): ${t}`); }
@@ -39,12 +40,12 @@ for (const n of [1, 2]) {
 }
 
 // 4. "Hey EV" with real audio: the assistant speaks each sentence, then the wake check hears it.
-say('## 4. Hey EV with real audio (assistant voice -> local Whisper -> wake rule)');
+say('## 4. Wake words with real audio (assistant voice -> local Whisper -> wake rule)');
 say('| Sentence | Lang | Whisper heard | Woke? | Expected | Time |');
 say('| --- | --- | --- | --- | --- | --- |');
 const cases = [
-  ['هاي إيفي', 'ar', true], ['هاي إيفي، نور المكتب لو سمحت', 'ar', true], ['يا إيفي، الساعة كام؟', 'ar', true],
-  ['Hey EV', 'en', true], ['Hey EV, what time is it?', 'en', true], ['Hey EV, turn on the light', 'ar', true],
+  ['يا رفيق، الساعة كام؟', 'ar', true], ['يا رفيق، نور المكتب لو سمحت', 'ar', true], ['رفيق، نور المكتب', 'ar', true],
+  ['Hey Rafiq, what time is it?', 'en', true], ['Hey Rafiq, turn on the light', 'en', true], ['هاي إيفي، نور المكتب', 'ar', false],
   ['إيه في إيه النهارده؟', 'ar', false], ['Every day I go to work.', 'en', false], ['التلفزيون شغال', 'ar', false],
 ];
 let audioOk = 0;

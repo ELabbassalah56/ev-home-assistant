@@ -12,6 +12,8 @@
 //   GET  /api/learned           titles of saved cloud answers (data/learned/)
 //   GET  /api/memory            long-term facts (data/memory.json, local only)
 //   POST /api/memory            {text, cloud} add | {id, cloud} change | {id, delete: true} remove
+//   GET  /api/wake-words        {words} your wake words (data/wake-words.json, default يا رفيق, رفيق, Hey Rafiq)
+//   POST /api/wake-words        {words: [...]} save a new list
 // Mode: the page sends mode "private" or "cloud" with chat, stt, tts and approve. Missing or unknown = private (no cloud call).
 //   POST /v1/chat/completions   OpenAI-compatible entry point (for Home Assistant and other front ends)
 import http from 'node:http';
@@ -29,14 +31,18 @@ import { parseWav, resample, pcmBuffer } from './lib/audio.mjs';
 import { parseMultipart } from './lib/multipart.mjs';
 import { guessSpeaker } from './lib/pitch.mjs';
 import { scheduleBrainPush } from './lib/brainpush.mjs';
-import { matchWake, dropLeadingWake } from './lib/wake.mjs';
+import { matchWake, setWakeWords, cleanWakeWords, DEFAULT_WAKE_WORDS } from './lib/wake.mjs';
 import { Memory } from './lib/memory.mjs';
 import { sameOrigin } from './lib/guard.mjs';
 import { ModeSwitch } from './lib/mode.mjs';
-import { backupData } from './lib/safefile.mjs';
+import { backupData, writeFileAtomic } from './lib/safefile.mjs';
 
 const baseDir = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(await fs.readFile(path.join(baseDir, 'config.json'), 'utf8'));
+// Wake words: your own list from Settings, or the default ("يا رفيق", "رفيق", "Hey Rafiq").
+const wakeFile = path.join(baseDir, 'data', 'wake-words.json');
+let wakeWords = cleanWakeWords(JSON.parse(await fs.readFile(wakeFile, 'utf8').catch(() => 'null'))?.words) || DEFAULT_WAKE_WORDS;
+setWakeWords(wakeWords);
 const brain = new Brain(cfg.brainDir);
 const learnedDir = path.join(baseDir, 'data', 'learned');
 await fs.mkdir(learnedDir, { recursive: true });
@@ -457,16 +463,16 @@ const server = http.createServer(async (req, res) => {
       const pcm = await readBody(req);
       if (url.searchParams.get('wake') !== '1') logRequest(req, { path: 'stt', asked: url.searchParams.get('mode'), mode: cloudSwitchOn() && url.searchParams.get('mode') === 'cloud' ? 'cloud' : 'private' });
       if (pcm.length < 3200) return json(res, 200, { text: '' });
-      // "Hey EV" listening: the room sound ALWAYS stays on this computer (local Whisper, also in Cloud mode),
-      // and it is NOT saved. Only a piece that starts with "Hey EV" is used.
-      // Whisper hears the English name "EV" best in English mode ("Hey, Evie!"); Arabic mode writes "هي فيه", "عزيزي".
-      // So: English first, then Arabic. A hit with a command after it is written again in your language.
+      // Wake-word listening: the room sound ALWAYS stays on this computer (local Whisper, also in Cloud mode),
+      // and it is NOT saved. Only a piece that starts with one of your wake words is used.
+      // Whisper listens in the page's "I speak" language: Arabic mode writes "يا رفيق" well ("يا رفيقى، الساعة كم؟"),
+      // English mode wrote it as "Yeah, Rafiq" and "Hey Rafiq" as "Hey. Roughly." (test with Rafiq's voice, 9 Dec).
       if (url.searchParams.get('wake') === '1') {
         if (voicedSeconds(pcm) < 0.2) return json(res, 200, { wake: false, rest: '', heard: '' });
         const hear = async l => { const t = await transcribe({ ...cfg.stt, language: l }, pcm, 16000); return HALLUCINATIONS.some(h => h.test(t)) ? '' : t; };
         // ONE Whisper pass only (speed). English mode writes the name well ("Hey Evie"), and it still writes
         // an Arabic command in Arabic ("Hey Evie، نور المكتب"). A second pass made each check 4-5 s slower.
-        const heard = await hear('en'), hit = matchWake(heard);
+        const heard = await hear(url.searchParams.get('lang') === 'en' ? 'en' : 'ar'), hit = matchWake(heard);
         const rest = hit?.rest || '';
         console.log(`[wake] ${hit ? 'WAKE' : 'no'}: "${heard.slice(0, 80)}"`);
         return json(res, 200, { wake: Boolean(hit), rest, heard, speaker: guessSpeaker(pcm, 16000) });
@@ -575,6 +581,18 @@ const server = http.createServer(async (req, res) => {
       const line = JSON.stringify({ at: new Date().toISOString(), ...t }) + '\n';
       await fs.appendFile(path.join(baseDir, 'data', 'timings.jsonl'), line).catch(() => {});
       return json(res, 200, { ok: true });
+    }
+
+    if (req.method === 'GET' && url.pathname === '/api/wake-words') {
+      return json(res, 200, { words: wakeWords, defaults: DEFAULT_WAKE_WORDS });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/wake-words') {
+      const words = cleanWakeWords(JSON.parse(await readBody(req, 4000)).words);
+      if (!words) return json(res, 400, { error: 'Give 1 to 10 wake words, each up to 4 words.' });
+      await writeFileAtomic(wakeFile, JSON.stringify({ words }, null, 2));
+      wakeWords = words; setWakeWords(words);
+      console.log(`[wake] new wake words: ${words.join(' | ')}`);
+      return json(res, 200, { words });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/voices') {

@@ -13,7 +13,8 @@ can be the screen and microphone (see `pi-screen/`).
   *Cloud*: faster and smarter answers from a free cloud model (Groq), only when you turn it on.
   The server holds the switch and goes back to Private after 30 minutes.
 - **Hears you.** Whisper (faster-whisper, Egyptian/English code-switching model) on the GPU.
-  "Hey EV" wake phrase (a "يا رفيق" wake phrase comes after testing).
+  Wake words "يا رفيق", "رفيق" or "Hey Rafiq" at the start of what you say; edit the list in Settings
+  (saved in `data/wake-words.json` on your computer). "Hey EV" no longer wakes it.
 - **Speaks.** Natural Egyptian voice (VoiceTut-TTS "Karim"), Piper as backup.
 - **No guessing on facts.** Fact questions are answered only from a source: offline
   Wikipedia (Kiwix), your notes, or web search in Cloud mode. A checker makes sure names and

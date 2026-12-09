@@ -428,7 +428,7 @@ async function startListening(wake = false) {
   let heard = false, silentMs = 0, totalMs = 0, speechMs = 0, noise = 1;
   rec = { ctx, wake, chunks };
   lastMic = `${r.stream.getAudioTracks()[0]?.label || ''} @${ctx.sampleRate}Hz`;   // which microphone really records (for checking)
-  if (wake) setState('👂 Say "Hey Rafiq"…');
+  if (wake) setState(`👂 Say "${wakeWords[0]}"…`);
   else { $('mic').classList.add('rec'); setState('listening…'); face.state('listening'); earcon(true); }
   const me = rec;
   rec.onAudio = e => {
@@ -513,11 +513,28 @@ function toPcm16(chunks, rate) {
   return pcm;
 }
 
-// ---------- "Hey EV" wake word ----------
-// When "Hey EV" is on, the page listens quietly. Each short piece of speech goes to LOCAL Whisper
-// (never to the cloud, never saved). Only a piece that starts with "Hey EV" / "هاي إيفي" wakes EV.
-//   "Hey EV"                   -> tone, then EV listens for your command
-//   "Hey EV, turn on the light" -> EV acts on "turn on the light" at once
+// ---------- Wake words ("يا رفيق", "رفيق", "Hey Rafiq" by default; edit them in Settings) ----------
+// When the toggle is on, the page listens quietly. Each short piece of speech goes to LOCAL Whisper
+// (never to the cloud, never saved). Only a piece that STARTS with one of your wake words wakes Rafiq.
+//   "يا رفيق"                    -> tone, then Rafiq listens for your command
+//   "يا رفيق، نور المكتب"         -> Rafiq acts on "نور المكتب" at once
+// The list is saved on this computer (data/wake-words.json), not in the browser.
+let wakeWords = ['يا رفيق'];
+function showWakeWords(words) {
+  wakeWords = words;
+  $('wakeLabel').textContent = words[0];
+  $('wakeToggle').title = `Rafiq listens locally for: ${words.join(', ')}. Nothing is saved until a wake word.`;
+  $('wakeWords').value = words.join(', ');
+}
+fetch('/api/wake-words').then(r => r.json()).then(w => showWakeWords(w.words)).catch(() => {});
+$('wakeSave').onclick = async () => {
+  const words = $('wakeWords').value.split(/[,،]/).map(s => s.trim()).filter(Boolean);
+  const r = await fetch('/api/wake-words', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ words }) });
+  const w = await r.json().catch(() => ({}));
+  if (!r.ok) { setState(w.error || 'Could not save the wake words.'); return; }
+  showWakeWords(w.words);
+  setState(`Wake words saved: ${w.words.join(', ')}`);
+};
 const wakeOn = () => $('wakeOn').checked;
 let wakeBusy = false;   // one wake check at a time: room talk must not make a queue in front of Whisper
 async function checkWake(pcm, endTime) {
@@ -527,7 +544,7 @@ async function checkWake(pcm, endTime) {
     const r = await fetch(`/api/stt?wake=1&lang=${$('lang').value}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: pcm.buffer, signal: AbortSignal.timeout(6000) });
     const w = await r.json();
     // Show what EV heard for a short time, so a miss is easy to see.
-    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "Hey Rafiq"… (heard: ${w.heard.slice(0, 40)})`);
+    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "${wakeWords[0]}"… (heard: ${w.heard.slice(0, 40)})`);
     if (!w.wake || !wakeOn() || busy) return;
     cancelListening();   // a new quiet listening may have started meanwhile
     lastSpeaker = w.speaker?.kind || 'unknown';
