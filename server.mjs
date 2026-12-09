@@ -22,6 +22,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Brain } from './lib/brain.mjs';
 import { Gate } from './lib/gate.mjs';
+import { stripMarks } from './lib/mizaj.mjs';
 import { listLearned } from './lib/learned.mjs';
 import { Assistant } from './lib/assistant.mjs';
 import { ollamaStatus } from './lib/llm.mjs';
@@ -518,7 +519,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/tts') {
       const { text, voice, mode } = JSON.parse(await readBody(req));
-      const audio = await cachedSpeak(String(text || '').slice(0, 2000), voice, mode);
+      const audio = await cachedSpeak(stripMarks(String(text || '')).slice(0, 2000), voice, mode);   // no direction marks to any voice engine
       res.writeHead(200, { 'content-type': 'audio/wav' });
       return res.end(audio);
     }

@@ -101,7 +101,7 @@ function addMsg(role, text, res = {}) {
   const div = document.createElement('div');
   div.className = `msg ${role === 'user' ? 'me' : 'ai'}`;
   div.dir = /[؀-ۿ]/.test(text) ? 'rtl' : 'ltr';
-  div.textContent = text;
+  div.textContent = Mizaj.wrapBidi(text);   // English runs shown in the right order (mizaj); Copy and Save use the plain text
   if (res.sources?.length) {
     const s = document.createElement('div');
     s.className = 'sources';
@@ -284,7 +284,7 @@ async function send(text, spoken = false) {
         turnMark('firstWord');
         if (!live) { live = document.createElement('div'); live.className = 'msg ai'; log.appendChild(live); setState('answering…'); }
         shown += msg.delta; face.answer(shown);
-        live.textContent = shown;
+        live.textContent = Mizaj.wrapBidi(shown);
         live.dir = /[؀-ۿ]/.test(shown) ? 'rtl' : 'ltr';
         log.scrollTop = log.scrollHeight;
         pending += msg.delta;
@@ -317,7 +317,7 @@ async function approve(id, yes) {
 
 // ---------- Speaking (Piper on this computer, one sentence at a time) ----------
 let speakingAudio = null;
-function cleanForSpeech(t) { return t.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[*_#`>|]/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link'); }
+function cleanForSpeech(t) { return Mizaj.stripMarks(t).replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[*_#`>|]/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link'); }
 
 // Speech queue: Piper starts on each sentence as soon as it is added; sentences play in order.
 const speech = {
