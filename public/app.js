@@ -584,11 +584,27 @@ const statusCache = { stt: false, tts: false };
 async function refreshStatus() {
   try {
     const s = await (await fetch('/api/status')).json();
-    const set = (id, cls, tip) => { const el = $(id); el.className = `dot ${cls}`; el.title = tip; };
-    set('st-llm', s.llm.modelReady ? 'ok' : s.llm.running ? 'warn' : 'bad', s.llm.modelReady ? s.llm.model : s.llm.running ? `model ${s.llm.model} not pulled` : 'Ollama not running');
-    set('st-brain', s.brainPages ? 'ok' : 'bad', `${s.brainPages} pages`);
-    set('st-stt', s.stt ? 'ok' : 'bad', s.stt ? 'Whisper ready' : 'Whisper not running');
-    set('st-tts', s.tts ? 'ok' : 'bad', s.tts ? 'Piper ready' : 'Piper not running');
+    // Each dot: green/amber/red, and on hover (or tap) what it is and, when something is wrong, how to fix it.
+    const set = (id, cls, lines) => { const el = $(id); el.className = `dot ${cls}`; el.title = lines.filter(Boolean).join('\n'); };
+    const restart = 'Fix: close the Rafiq window and run "Start Assistant.cmd" again.';
+    const l = s.llm, warm = m => (l.loaded || []).some(n => n === m || n.startsWith(`${m}:`)) ? 'warm (loaded)' : 'cold (first answer is slower)';
+    set('st-llm', l.modelReady ? 'ok' : l.running ? 'warn' : 'bad', !l.running ? ['Model: Ollama is not running.', restart] : [
+      `Model: ${l.model}, ${l.modelReady ? warm(l.model) : 'NOT downloaded'}`,
+      l.arabicModel && `Arabic model: ${l.arabicModel.split('/').pop()}, ${l.arabicModelReady ? warm(l.arabicModel) : 'NOT downloaded'}`,
+      !l.modelReady && `Fix: run "ollama pull ${l.model}".`]);
+    set('st-brain', s.brainPages ? 'ok' : 'bad', [
+      `Brain: ${s.brainPages} pages of your notes (read only, never sent out)`,
+      s.brainBuiltAt && `Indexed at ${new Date(s.brainBuiltAt).toLocaleTimeString()}`,
+      !s.brainPages && 'Fix: check "brainDir" in config.json points to your notes folder.']);
+    set('st-stt', s.stt ? 'ok' : 'bad', [s.stt ? 'Ears: local Whisper is ready (port 10300).' : 'Ears: local Whisper is not running.', !s.stt && restart]);
+    const voice = s.karim ? 'Karim (local Egyptian voice, port 10202)' : s.tts ? 'Piper (backup: Karim is off)' : 'none';
+    set('st-tts', s.karim ? 'ok' : s.tts ? 'warn' : 'bad', [`Voice in use: ${voice}`, `Backup: Piper ${s.tts ? 'ready' : 'off'}; in Cloud mode also Edge.`,
+      !s.karim && s.karim !== null && restart]);
+    if (s.kiwix) set('st-kiwix', s.kiwix.up ? 'ok' : 'bad', [s.kiwix.up ? `Offline facts: Wikipedia (Kiwix), ${s.kiwix.books.join(', ') || 'no books found'}` : 'Offline facts: Kiwix is not running.',
+      !s.kiwix.up && 'Fix: run start-kiwix.ps1, or restart Rafiq.']);
+    const keys = [['Answers', s.cloudLlm], ['Hearing', s.cloudStt], ['ElevenLabs voice', s.cloudTts]];
+    set('st-keys', s.cloudLlm ? 'ok' : 'warn', ['Cloud key files (only used in Cloud mode; keys are never shown):',
+      ...keys.map(([n, on]) => `${n}: ${on ? 'yes' : 'no'}`), !s.cloudLlm && 'Fix: put the Groq key in secrets\\Groq.txt.']);
     statusCache.stt = s.stt; statusCache.tts = s.tts;
   } catch { /* server down */ }
 }
@@ -703,6 +719,8 @@ fillMics();
 
 refreshStatus();
 setInterval(refreshStatus, 10000);
+// Tap a dot (touch screens have no hover): show its details in the status line.
+for (const d of document.querySelectorAll('#status .dot')) d.onclick = () => setState(d.title.split('\n').join(' · '));
 // ---------- Saved chat (this browser only, on this computer) ----------
 // The chat stays after a page reload. "New chat" clears it.
 const CHAT_KEY = 'ev.chat.v1', CHAT_MAX = 200;

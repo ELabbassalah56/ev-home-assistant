@@ -31,6 +31,7 @@ import { parseWav, resample, pcmBuffer } from './lib/audio.mjs';
 import { parseMultipart } from './lib/multipart.mjs';
 import { guessSpeaker } from './lib/pitch.mjs';
 import { scheduleBrainPush } from './lib/brainpush.mjs';
+import { kiwixBooks } from './lib/facts.mjs';
 import { matchWake, setWakeWords, cleanWakeWords, DEFAULT_WAKE_WORDS } from './lib/wake.mjs';
 import { Memory } from './lib/memory.mjs';
 import { sameOrigin } from './lib/guard.mjs';
@@ -400,8 +401,19 @@ const server = http.createServer(async (req, res) => {
         ollamaStatus(cfg.ollama), portOpen(cfg.stt.host, cfg.stt.port), portOpen(cfg.tts.host, cfg.tts.port),
         eg?.enabled ? portOpen(eg.host, eg.port) : false,
       ]);
+      // Details for the status dots (read only, only to services on this computer): which models are warm,
+      // the Karim voice, offline Wikipedia, and whether cloud key files exist (never the keys).
+      const ev = cfg.egyptianVoice, kw = cfg.facts?.kiwix;
+      const kwUrl = kw?.url ? new URL(kw.url) : null;
+      const [loaded, karim, kiwixUp] = await Promise.all([
+        fetch(`${cfg.ollama.url}/api/ps`, { signal: AbortSignal.timeout(2000) }).then(r => r.json()).then(j => (j.models || []).map(m => m.name)).catch(() => []),
+        ev?.enabled ? portOpen(ev.host, ev.port) : null,
+        kwUrl ? portOpen(kwUrl.hostname, Number(kwUrl.port) || 80) : null,
+      ]);
+      const kiwix = kwUrl ? { up: kiwixUp, books: kiwixUp ? Object.values(await kiwixBooks(kw)) : [] } : null;
       return json(res, 200, {
-        llm, stt, tts, ttsEgyptian, brainPages: brain.docs.length,
+        llm: { ...llm, loaded }, karim, kiwix, brainBuiltAt: brain.builtAt || null,
+        stt, tts, ttsEgyptian, brainPages: brain.docs.length,
         cloudTts: await cloudOn(cfg.cloudTts), cloudLlm: await cloudOn(cfg.cloudLlm), cloudStt: await cloudOn(cfg.cloudStt),
         myVoice: await myVoiceState(),
         homeAssistant: Boolean(cfg.homeAssistant.url), search: cfg.search.provider, learnedPages: learned.docs.length,
