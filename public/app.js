@@ -230,16 +230,21 @@ async function handleResult(res, alreadySpoken = false) {
   if ($('handsfree').checked) setTimeout(startListening, 700);
 }
 
-// Cloud mode only (owner's choice 9 Dec): after Rafiq asks "تحب أدور على النت على …؟", the microphone listens
-// 3.5 s for a short yes or no. Yes: the search runs. No, silence or other talk: nothing is sent.
-// Private mode never opens this window: a card that sends data out needs a tap there (the server checks it too).
+// After Rafiq asks "تحب أدور على النت على …؟", the microphone listens 3.5 s for a short yes or no.
+// Yes: the search runs. No, silence or other talk: nothing is sent. Cloud mode (9 Dec) and Private mode (owner's
+// choice 11 Dec). In Private mode the server takes the spoken yes only with this window's one-time token.
 const VOICE_APPROVAL_MS = 3500;
 async function voiceApproval(action) {
-  if (mode !== 'cloud' || !['search', 'cloud'].includes(action.type) || !$('speak').checked || !statusCache.stt) return;
+  if (!['search', 'cloud'].includes(action.type) || !$('speak').checked || !statusCache.stt) return;
   if (rec?.wake) cancelListening();
   if (rec || busy || starting) return;
   let r;
   try { r = await openRig(); await withTimeout(r.ctx.resume(), 3000, 'the audio did not start'); } catch { return; }
+  if (rec || busy) return;
+  // A one-time token for this card's window (Private mode only takes a spoken yes with it).
+  let token = '';
+  try { token = (await (await fetch('/api/approval-window', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: action.id }) })).json()).token || ''; } catch { /* no window */ }
+  if (!token) { if (!rec && !keepRig()) closeRig(); return; }
   if (rec || busy) return;
   const chunks = [];
   const me = { ctx: r.ctx, chunks, approval: true, onAudio: e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))) };
@@ -258,7 +263,7 @@ async function voiceApproval(action) {
   } catch { /* not heard: treated as no */ }
   setState('');
   if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
-  await approve(action.id, ApprovalWords.match(text) === 'yes', true);
+  await approve(action.id, ApprovalWords.match(text) === 'yes', true, token);
 }
 
 // A soft, slow two-note sound while an approved web search runs. Settings: "Thinking sound" (on by default).
@@ -370,7 +375,7 @@ async function send(text, spoken = false) {
 }
 
 // voice: the answer came from the listening window, not a tap (the server refuses it for Private outbound cards).
-async function approve(id, yes, voice = false) {
+async function approve(id, yes, voice = false, windowToken = '') {
   if (busy) return;
   if (rec?.approval) releaseRec();   // a tap during the listening window ends the window
   const type = document.querySelector(`.card[data-id="${id}"]`)?.dataset.type;
@@ -378,7 +383,7 @@ async function approve(id, yes, voice = false) {
   closeCards();
   if (yes && type === 'search') thinking.start();
   try {
-    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode, voice }) });
+    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode, voice, windowToken }) });
     thinking.stop();
     busy = false;
     await handleResult(await r.json());

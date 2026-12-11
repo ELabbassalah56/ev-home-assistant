@@ -2,6 +2,7 @@
 //   GET  /                      chat page (type or speak)
 //   POST /api/chat              {messages} -> {reply, route, sources, action}
 //   POST /api/approve           {id, approve} -> same shape as /api/chat
+//   POST /api/approval-window   {id} -> {token} for a spoken yes/no in the 3.5 s window (one use)
 //   POST /api/stt               raw 16 kHz 16-bit mono PCM -> {text}
 //   POST /api/tts               {text} -> audio/wav (mixed Arabic + English is joined into one WAV)
 //   POST /v1/audio/speech       OpenAI-style text to speech (WAV)
@@ -476,11 +477,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // The page is about to listen 3.5 s for a spoken yes/no to this card: a one-time token for that answer.
+    if (req.method === 'POST' && url.pathname === '/api/approval-window') {
+      const { id } = JSON.parse(await readBody(req));
+      const token = assistant.openVoiceWindow(String(id || ''));
+      return token ? json(res, 200, { token }) : json(res, 404, { error: 'That request is no longer open.' });
+    }
     if (req.method === 'POST' && url.pathname === '/api/approve') {
-      const { id, approve, mode, voice } = JSON.parse(await readBody(req));
+      const { id, approve, mode, voice, windowToken } = JSON.parse(await readBody(req));
       const t0 = Date.now();
-      // voice: the yes/no came from the 3.5 s listening window, not a tap (never enough in Private mode).
-      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode), byVoice: Boolean(voice) });
+      // voice: the yes/no came from the 3.5 s listening window, not a tap. In Private mode it needs that window's token.
+      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode), byVoice: Boolean(voice), windowToken: String(windowToken || '') });
       logRequest(req, { path: 'approve', mode: cloudSwitchOn() ? 'cloud' : 'private', approved: Boolean(approve), by: r.by, route: r.route, totalMs: Date.now() - t0 });
       return json(res, 200, r);
     }

@@ -66,6 +66,31 @@ function setup() {
   return { a, calls, card, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
+test('Private mode: a spoken yes works only inside this card\'s listening window, once', async () => {
+  const s = setup();
+  const c = s.card(), id = c.action.id;
+  const other = s.a.propose({ type: 'search', summary: 'Search', detail: 'x', payload: { query: 'x', question: 'x' } });
+  const refused = async (ctx, why) => {
+    const r = await s.a.decide(id, true, { cloud: false, byVoice: true, ...ctx });
+    assert.match(r.reply, /لازم تدوس/, why);
+    assert.ok(s.a.pending.has(id), `card still open: ${why}`);
+  };
+  await refused({}, 'no token');
+  await refused({ windowToken: s.a.openVoiceWindow(other.action.id) }, 'token of another card');
+  const t0 = Date.now();
+  await refused({ windowToken: s.a.openVoiceWindow(id, t0), now: t0 + 19_000 }, 'window too old');
+  const t = s.a.openVoiceWindow(id);
+  await refused({ windowToken: 'made-up' }, 'wrong token');
+  await refused({ windowToken: t }, 'a token is used up by any try');
+  assert.equal(s.calls.length, 0);
+  const typed = await s.a.handle([{ role: 'user', content: 'موافق' }], null, { mode: 'private' });
+  assert.match(typed.reply, /لازم تدوس/, 'typed yes in Private');
+  const ok = await s.a.decide(id, true, { cloud: false, byVoice: true, windowToken: s.a.openVoiceWindow(id) });
+  assert.equal(ok.route, 'search');
+  assert.equal(s.calls.length, 1);
+  s.done();
+});
+
 test('Private mode: a voice yes without a window never runs a search; the card stays open for a tap', async () => {
   const s = setup();
   const c = s.card();
