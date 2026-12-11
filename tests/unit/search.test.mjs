@@ -34,8 +34,10 @@ test('the search prompt has the date, the spoken style, and the previous answer 
     { role: 'assistant', content: 'الحكومة وافقت على مشروع علم الروم.' },
     { role: 'user', content: 'هل دي كل الأخبار؟' },
   ];
-  assert.equal(previousAnswer(history, 'هل دي كل الأخبار؟'), 'الحكومة وافقت على مشروع علم الروم.');
-  assert.equal(previousAnswer(history.slice(0, 1), 'إيه اللي بيحصل في مصر النهارده؟'), '');
+  assert.equal(previousAnswer(history, 'هل دي كل الأخبار؟', 'search'), 'الحكومة وافقت على مشروع علم الروم.');
+  assert.equal(previousAnswer(history.slice(0, 1), 'إيه اللي بيحصل في مصر النهارده؟', 'search'), '');
+  // An answer from brain notes, memory or the local model never goes out as "already heard".
+  for (const route of ['brain', 'local', 'learned', '']) assert.equal(previousAnswer(history, 'هل دي كل الأخبار؟', route), '', route);
 });
 
 test('speech text has no list marks or raw links; Arabic says لينك', () => {
@@ -64,7 +66,7 @@ function setup() {
   return { a, calls, card, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-test('Private mode: a voice yes never runs a search; the card stays open for a tap', async () => {
+test('Private mode: a voice yes without a window never runs a search; the card stays open for a tap', async () => {
   const s = setup();
   const c = s.card();
   const r = await s.a.decide(c.action.id, true, { cloud: false, byVoice: true });
@@ -98,4 +100,43 @@ test('the page shows a clear message when the server cannot be reached', () => {
   const friendlyError = new Function(`${fn}\nreturn friendlyError;`)();
   assert.match(friendlyError(new TypeError('Failed to fetch')), /restarting/);
   assert.equal(friendlyError(new Error('model not found')), 'model not found');
+});
+
+test('a {placeholder} from a pasted prompt never goes into a search query, and the date appears once', () => {
+  const D11 = today(new Date('2026-12-11T08:00:00Z'), 'Africa/Cairo');
+  assert.equal(datedQuery('أخبار مصر 11 ديسمبر 2026 {current_date}', { news: true, date: D11 }), 'أخبار مصر 11 ديسمبر 2026');
+  assert.equal(datedQuery('أخبار مصر {{date}} النهارده', { news: true, date: D11 }), 'أخبار مصر 11 ديسمبر 2026');
+});
+
+test('the query writer does not read a long pasted prompt; the newest message is always kept', async () => {
+  const s = setup();
+  let seen = '';
+  s.a.chat = async msgs => { seen = msgs.at(-1).content; return { text: 'أخبار مصر', by: 'cloud' }; };
+  const paste = 'You are Rafiq. Today is {current_date}. ' + 'Rule. '.repeat(120);
+  await s.a.searchQuery([{ role: 'user', content: paste }, { role: 'user', content: 'ما هي الأخبار اليوم في مصر؟' }], { cloud: true });
+  assert.ok(!seen.includes('current_date') && !seen.includes('Rule.'), seen);
+  assert.ok(seen.includes('ما هي الأخبار اليوم في مصر؟'));
+  s.done();
+});
+
+test('an unchecked answer to a news question is not shown to the model again (the replay bug of 10 Dec)', async () => {
+  const s = setup();
+  s.a.cfg.ollama.arabicModel = 'nile';
+  let sent = null;
+  s.a.chat = async msgs => { sent = msgs; return { text: 'تمام.', by: 'local', model: 'nile' }; };
+  const bad = 'أهلا يا حبيبتي! النهاردة في مصر ماتش كبير بين الأهلي والزمالك وحفلة لعمرو دياب.';
+  const kept = 'الـGPU كارت الشاشة.';
+  await s.a.handle([
+    { role: 'user', content: 'إيه اللي بيحصل في مصر النهارده؟' },
+    { role: 'assistant', content: bad, route: 'local', unverified: true },
+    { role: 'user', content: 'يعني إيه GPU' },
+    { role: 'assistant', content: kept, route: 'local', unverified: true },
+    { role: 'user', content: 'ماذا أبس؟ ماذا أبس؟' },
+  ], null, { mode: 'private', speaker: 'man' });
+  const text = sent.map(m => m.content).join('\n');
+  assert.ok(!text.includes('عمرو دياب'), 'the made-up news answer went back to the model');
+  assert.ok(text.includes(kept), 'a normal earlier answer stays for follow-ups');
+  assert.ok(text.includes('المستخدم راجل'), 'Address me as: Man reaches the Arabic model');
+  assert.ok(sent.every(m => Object.keys(m).join() === 'role,content'), 'only role and text go to the model');
+  s.done();
 });
