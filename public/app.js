@@ -351,7 +351,10 @@ async function send(text, spoken = false) {
       const head = pending.slice(0, m.index + m[1].length);
       if ((head.match(/[\p{L}\p{N}]+/gu) || []).length >= 4) return [pending.slice(0, m.index + m[0].length), head];
     }
-    return null;
+    // No comma yet: the first 8 words are the first piece. Karim needs about 4 s for any short piece but
+    // 9 s for a long sentence, so a short first piece starts the voice sooner (owner's choice 11 Dec).
+    const w = pending.match(FIRST_WORDS);
+    return w ? [w[0], w[1]] : null;
   };
   const shorter = (a, b) => (!a ? b : !b ? a : (b[0].length < a[0].length ? b : a));
   try {
@@ -453,9 +456,17 @@ const speech = {
   finished() { return this.playing ? this.idle : Promise.resolve(); },
 };
 
+// The first spoken piece ends after 8 words when there is no comma or sentence end before (see firstClause).
+const FIRST_WORDS = /^((?:\s*\S+){8})\s+/u;
 function speak(text) {
   if (onePiece()) return speech.add(text);   // one piece: smoother cloud voice
-  for (const s of cleanForSpeech(text).match(/[^.!?؟\n]+[.!?؟]*/g) || []) speech.add(s);
+  const parts = cleanForSpeech(text).match(/[^.!?؟\n]+[.!?؟]*/g) || [];
+  // A long first sentence: its first part (up to a comma after 4 words, or 8 words) is spoken first.
+  const first = parts[0] || '';
+  const comma = [...first.matchAll(/[,،;:]\s+/g)].find(m => (first.slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length >= 4);
+  const cut = comma ? comma.index + comma[0].length : (first.match(FIRST_WORDS)?.[0].length || 0);
+  if (cut && cut < first.length - 1) parts.splice(0, 1, first.slice(0, cut), first.slice(cut));
+  for (const s of parts) if (s.trim()) speech.add(s);
 }
 async function fetchTts(text) {
   try {

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { today, datedQuery } from '../../lib/dates.mjs';
 import { searchPrompt } from '../../lib/gate.mjs';
-import { Assistant, previousAnswer } from '../../lib/assistant.mjs';
+import { Assistant, previousAnswer, newsQuery } from '../../lib/assistant.mjs';
 
 const read = p => fs.readFileSync(new URL(p, import.meta.url), 'utf8');
 const page = new Function(`${read('../../public/bidi.js')}\n${read('../../public/voice-text.js')}\nreturn { cleanForSpeech, ApprovalWords };`)();
@@ -214,4 +214,23 @@ test('the voice matcher takes how Whisper wrote "موافق", but never "مش م
   const m = page.ApprovalWords.match;
   for (const t of ['موحف', 'مو أفرق', 'موافقه']) assert.equal(m(t), 'yes', t);
   for (const t of ['مش موافق', 'موافقش', 'مواقف']) assert.notEqual(m(t), 'yes', t);
+});
+
+test('Private mode: a news question gets a fixed query with today\'s date and no model call (no 7 s model swap)', async () => {
+  assert.equal(newsQuery('قولي هي أخبار مصر النهاردة و أسعار الذهب والعقارات والطقس'), 'أخبار مصر أسعار الذهب العقارات الطقس');
+  assert.equal(newsQuery('ما هي الأخبار اليوم في مصر؟'), 'أخبار مصر');
+  assert.equal(newsQuery("what's happening in Egypt today?"), 'news Egypt');
+  const s = setup();
+  let modelCalls = 0;
+  s.a.chat = async () => { modelCalls++; return { text: 'x', by: 'local' }; };
+  const D11 = today(new Date('2026-12-11T08:00:00Z'), 'Africa/Cairo');
+  s.a.today = () => D11;
+  const r = await s.a.handle([{ role: 'user', content: 'قولي هي أخبار مصر النهاردة و أسعار الذهب والعقارات والطقس' }], null, { mode: 'private' });
+  assert.equal(r.route, 'approval');
+  assert.equal(r.action.detail, 'أخبار مصر أسعار الذهب العقارات الطقس 11 ديسمبر 2026');
+  // "is that all?" after a news question: the same topic, still no model call.
+  const q2 = await s.a.searchQuery([{ role: 'user', content: 'إيه اللي بيحصل في مصر النهارده؟' }, { role: 'assistant', content: 'خبر.' }, { role: 'user', content: 'هل دي كل الأخبار؟' }], { cloud: false });
+  assert.equal(q2, 'أخبار مصر');
+  assert.equal(modelCalls, 0);
+  s.done();
 });
