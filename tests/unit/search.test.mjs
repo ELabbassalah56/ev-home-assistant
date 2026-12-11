@@ -78,13 +78,13 @@ test('Private mode: a spoken yes works only inside this card\'s listening window
   await refused({}, 'no token');
   await refused({ windowToken: s.a.openVoiceWindow(other.action.id) }, 'token of another card');
   const t0 = Date.now();
-  await refused({ windowToken: s.a.openVoiceWindow(id, t0), now: t0 + 19_000 }, 'window too old');
+  await refused({ windowToken: s.a.openVoiceWindow(id, t0), now: t0 + 22_000 }, 'window too old');
   const t = s.a.openVoiceWindow(id);
   await refused({ windowToken: 'made-up' }, 'wrong token');
   await refused({ windowToken: t }, 'a token is used up by any try');
   assert.equal(s.calls.length, 0);
   const typed = await s.a.handle([{ role: 'user', content: 'موافق' }], null, { mode: 'private' });
-  assert.match(typed.reply, /لازم تدوس/, 'typed yes in Private');
+  assert.equal(typed.route, 'approval', 'typed yes in Private asks again, it does not search');
   const ok = await s.a.decide(id, true, { cloud: false, byVoice: true, windowToken: s.a.openVoiceWindow(id) });
   assert.equal(ok.route, 'search');
   assert.equal(s.calls.length, 1);
@@ -105,17 +105,17 @@ test('Private mode: a voice yes without a window never runs a search; the card s
   s.done();
 });
 
-test('Cloud mode: a voice yes runs the search, a typed "دور" approves, "بلاش" rejects with nothing sent', async () => {
+test('Cloud mode: a voice yes in the window runs the search, a typed "دور" asks again, "بلاش" rejects', async () => {
   const s = setup();
   const r = await s.a.decide(s.card().action.id, true, { cloud: true, byVoice: true });
   assert.equal(r.route, 'search');
   s.card();
   const typed = await s.a.handle([{ role: 'user', content: 'دور' }], null, { mode: 'cloud' });
-  assert.equal(typed.route, 'search');
-  s.card();
+  assert.equal(typed.route, 'approval');
+  assert.equal(s.calls.length, 1);
   const no = await s.a.handle([{ role: 'user', content: 'بلاش' }], null, { mode: 'cloud' });
   assert.equal(no.route, 'rejected');
-  assert.equal(s.calls.length, 2);
+  assert.equal(s.calls.length, 1);
   s.done();
 });
 
@@ -164,4 +164,54 @@ test('an unchecked answer to a news question is not shown to the model again (th
   assert.ok(text.includes('المستخدم راجل'), 'Address me as: Man reaches the Arabic model');
   assert.ok(sent.every(m => Object.keys(m).join() === 'role,content'), 'only role and text go to the model');
   s.done();
+});
+
+test('a late "موافق" asks the exact same question again; a yes in the new window approves; لأ cancels', async () => {
+  for (const mode of ['private', 'cloud']) {
+    const s = setup();
+    const c = s.card();
+    const again = await s.a.handle([{ role: 'user', content: 'موافق' }], null, { mode });
+    assert.equal(again.route, 'approval', mode);
+    assert.equal(again.action.id, c.action.id, 'the same card');
+    assert.ok(again.reply.includes('"أخبار مصر 10 ديسمبر 2026"'), 'the exact stored query and date: ' + again.reply);
+    assert.ok(s.a.pending.has(c.action.id) && s.calls.length === 0, 'nothing sent, card open');
+    const yes = await s.a.decide(c.action.id, true, { cloud: mode === 'cloud', byVoice: true, windowToken: s.a.openVoiceWindow(c.action.id) });
+    assert.equal(yes.route, 'search');
+    const c2 = s.card();
+    const no = await s.a.handle([{ role: 'user', content: 'لأ' }], null, { mode });
+    assert.equal(no.route, 'rejected');
+    assert.ok(!s.a.pending.has(c2.action.id));
+    assert.equal(s.calls.length, 1);
+    s.done();
+  }
+});
+
+test('a yes or no just after a card closed never goes to the model', async () => {
+  const s = setup();
+  let modelAsked = false;
+  s.a.chat = async () => { modelAsked = true; return { text: 'طيب يا باشا، أنا بدور دلوقتي', by: 'local' }; };
+  await s.a.decide(s.card().action.id, false, { cloud: false });
+  const r = await s.a.handle([{ role: 'user', content: 'موافق' }], null, { mode: 'private' });
+  assert.equal(modelAsked, false);
+  assert.match(r.reply, /اتقفل/);
+  assert.ok(r.reply.includes('أخبار مصر 10 ديسمبر 2026'));
+  assert.equal(s.calls.length, 0);
+  s.done();
+});
+
+test('the model never says it is searching when no search ran', async () => {
+  const s = setup();
+  s.a.chat = async (msgs, onDelta) => { const t = 'طيب يا باشا، أنا بدور دلوقتي: "أسعار الذهب في مصر 12 ديسمبر 2026"'; onDelta?.(t); return { text: t, by: 'local' }; };
+  const said = [];
+  const r = await s.a.handle([{ role: 'user', content: 'احكيلي حاجة حلوة' }], d => said.push(d), { mode: 'private' });
+  assert.ok(!r.reply.includes('بدور') && !r.reply.includes('12 ديسمبر'), r.reply);
+  assert.ok(!said.join('').includes('بدور'), 'the claim was not streamed or spoken');
+  assert.equal(s.calls.length, 0);
+  s.done();
+});
+
+test('the voice matcher takes how Whisper wrote "موافق", but never "مش موافق"', () => {
+  const m = page.ApprovalWords.match;
+  for (const t of ['موحف', 'مو أفرق', 'موافقه']) assert.equal(m(t), 'yes', t);
+  for (const t of ['مش موافق', 'موافقش', 'مواقف']) assert.notEqual(m(t), 'yes', t);
 });

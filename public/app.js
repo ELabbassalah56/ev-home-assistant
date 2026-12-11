@@ -185,6 +185,8 @@ function addMsg(role, text, res = {}) {
 }
 
 function addCard(action) {
+  // The same card asked again (a late "موافق"): keep the one already shown.
+  if (document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
   const card = document.createElement('div');
   card.className = 'card';
   card.dataset.id = action.id;
@@ -231,9 +233,10 @@ async function handleResult(res, alreadySpoken = false) {
 }
 
 // After Rafiq asks "تحب أدور على النت على …؟", the microphone listens 3.5 s for a short yes or no.
-// Yes: the search runs. No, silence or other talk: nothing is sent. Cloud mode (9 Dec) and Private mode (owner's
-// choice 11 Dec). In Private mode the server takes the spoken yes only with this window's one-time token.
-const VOICE_APPROVAL_MS = 3500;
+// Yes: the search runs. No: the card is cancelled. Silence or other talk: the card stays open, nothing is sent.
+// Cloud and Private mode (owner's choices 9 and 11 Dec). In Private mode the server takes the spoken yes only
+// with this window's one-time token.
+const VOICE_APPROVAL_MS = 3500, VOICE_APPROVAL_MAX_MS = 6000;
 async function voiceApproval(action) {
   if (!['search', 'cloud'].includes(action.type) || !$('speak').checked || !statusCache.stt) return;
   if (rec?.wake) cancelListening();
@@ -247,11 +250,24 @@ async function voiceApproval(action) {
   if (!token) { if (!rec && !keepRig()) closeRig(); return; }
   if (rec || busy) return;
   const chunks = [];
-  const me = { ctx: r.ctx, chunks, approval: true, onAudio: e => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0))) };
+  // Voice level, as in normal listening: if you are still talking when the 3.5 s end, Rafiq keeps listening
+  // until a short pause (at most 6 s), so a late or slow "موافق" is not cut in half (11 Dec: heard "موحف").
+  let noise = 1, lastLoud = 0, started = 0;
+  const me = { ctx: r.ctx, chunks, approval: true, onAudio: e => {
+    const d = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(d));
+    let sum = 0; for (const v of d) sum += v * v;
+    const rms = Math.sqrt(sum / d.length);
+    face.level = rms;
+    noise = Math.min(noise, Math.max(rms, 0.002));
+    if (rms > Math.max(0.008, noise * 3)) lastLoud = Date.now();
+  } };
   rec = me;
   earcon(true); face.state('listening');
   setState('👂 قول "موافق" أو "لأ"… | Say yes or no…');
+  started = Date.now();
   await new Promise(done => setTimeout(done, VOICE_APPROVAL_MS));
+  while (rec === me && Date.now() - lastLoud < 500 && Date.now() - started < VOICE_APPROVAL_MAX_MS) await new Promise(done => setTimeout(done, 100));
   if (rec !== me) return;   // a tap, or another listening session, took over
   releaseRec();
   if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;   // already tapped
@@ -263,7 +279,11 @@ async function voiceApproval(action) {
   } catch { /* not heard: treated as no */ }
   setState('');
   if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
-  await approve(action.id, ApprovalWords.match(text) === 'yes', true, token);
+  // Owner's choice 11 Dec: only a "no" word cancels. Silence or other talk leaves the card open (nothing is sent);
+  // a later "موافق" makes Rafiq ask again and listen again, or tap Approve.
+  const said = ApprovalWords.match(text);
+  if (said) await approve(action.id, said === 'yes', true, token);
+  else setState('الكارت لسه مفتوح: قول "موافق" أو دوس عليه | The card is still open');
 }
 
 // A soft, slow two-note sound while an approved web search runs. Settings: "Thinking sound" (on by default).
