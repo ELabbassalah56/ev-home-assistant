@@ -35,7 +35,7 @@ function setMode(m) {
   document.body.classList.toggle('cloud', mode === 'cloud');
   $('modePrivate').classList.toggle('on', mode === 'private');
   $('modeCloud').classList.toggle('on', mode === 'cloud');
-  $('modeBadge').textContent = mode === 'cloud' ? 'Cloud: better quality, sends data out' : 'Private: all on this computer';
+  $('modeBadge').textContent = mode === 'cloud' ? 'Cloud · sends data out' : 'Private · on this computer';
   $('credit').hidden = mode !== 'cloud';
   if (mode === 'cloud') refreshCredit(); else speech.stop();
   if (typeof fillVoices === 'function') fillVoices();
@@ -56,6 +56,12 @@ async function refreshCredit(fresh = false) {
 }
 
 function setState(t) { $('state').textContent = t; }
+// "Failed to fetch" means the page could not reach Rafiq's server (it stopped or is starting again).
+function friendlyError(e) {
+  return e instanceof TypeError && /fetch|network|load failed/i.test(e.message)
+    ? 'Rafiq is not reachable right now. It may be restarting: wait a few seconds and try again. | رفيق مش متاح دلوقتي، ممكن يكون بيعيد التشغيل. استنى ثواني وجرب تاني.'
+    : e.message;
+}
 
 // ---------- Speed check: stage timers ----------
 // Each turn: end of speech -> text ready (ears) -> first word (brain) -> first sound (mouth).
@@ -101,7 +107,7 @@ function addMsg(role, text, res = {}) {
   const div = document.createElement('div');
   div.className = `msg ${role === 'user' ? 'me' : 'ai'}`;
   div.dir = /[؀-ۿ]/.test(text) ? 'rtl' : 'ltr';
-  div.textContent = text;
+  div.textContent = Mizaj.wrapBidi(text);   // English runs shown in the right order (mizaj); Copy and Save use the plain text
   if (res.sources?.length) {
     const s = document.createElement('div');
     s.className = 'sources';
@@ -114,18 +120,43 @@ function addMsg(role, text, res = {}) {
     }
     div.appendChild(s);
   }
-  // A document or diagram in the answer: a button saves it as a .md file (open it in Obsidian to see the drawing).
+  // A document or diagram in the answer: save it as Markdown (open it in Obsidian to see the drawing).
   if (role !== 'user' && /```|^#{1,3} /m.test(text)) {
-    const b = document.createElement('button');
-    b.className = 'secondary'; b.textContent = '⬇ Save as .md file';
-    b.onclick = () => {
-      const md = text.replace(/^```markdown\n([\s\S]*?)\n```\s*$/m, '$1');   // unwrap an outer ```markdown block
+    const tools = document.createElement('div');
+    tools.className = 'answer-tools';
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'secondary';
+    save.textContent = 'Save as .md file';
+    save.onclick = () => {
+      const md = text.replace(/^```markdown\n([\s\S]*?)\n```\s*$/m, '$1');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([md], { type: 'text/markdown' }));
-      a.download = `${(text.match(/^#\s+(.+)$/m)?.[1] || 'answer').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 50)}.md`;
-      a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      a.download = `${(text.match(/^#\s+(.+)$/m)?.[1] || 'rafiq-answer').replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 50)}.md`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     };
-    div.appendChild(b);
+    tools.appendChild(save);
+    div.appendChild(tools);
+  }
+  if (role !== 'user') {
+    const tools = document.createElement('div');
+    tools.className = 'answer-tools';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'secondary';
+    copy.textContent = 'Copy';
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = 'Copied';
+        setTimeout(() => { copy.textContent = 'Copy'; }, 1400);
+      } catch {
+        copy.textContent = 'Copy failed';
+      }
+    };
+    tools.appendChild(copy);
+    div.appendChild(tools);
   }
   if (res.route) {
     const m = document.createElement('div');
@@ -154,9 +185,12 @@ function addMsg(role, text, res = {}) {
 }
 
 function addCard(action) {
+  // The same card asked again (a late "موافق"): keep the one already shown.
+  if (document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
   const card = document.createElement('div');
   card.className = 'card';
   card.dataset.id = action.id;
+  card.dataset.type = action.type;
   card.innerHTML = '<div class="what"></div><code></code><button class="yes">Approve</button><button class="secondary no">Reject</button>';
   card.querySelector('.what').textContent = action.summary;
   card.querySelector('code').textContent = action.detail;
@@ -193,9 +227,90 @@ async function handleResult(res, alreadySpoken = false) {
   await speech.finished();
   turnMark('done'); turnReport(res.route);
   if (mode === 'cloud' && $('speak').checked) refreshCredit(true);
+  if (res.action) { voiceApproval(res.action); return; }
   // Wait a moment after the voice stops, so the microphone does not hear the end of the answer.
   if ($('handsfree').checked) setTimeout(startListening, 700);
 }
+
+// After Rafiq asks "تحب أدور على النت على …؟", the microphone listens 3.5 s for a short yes or no.
+// Yes: the search runs. No: the card is cancelled. Silence or other talk: the card stays open, nothing is sent.
+// Cloud and Private mode (owner's choices 9 and 11 Dec). In Private mode the server takes the spoken yes only
+// with this window's one-time token.
+const VOICE_APPROVAL_MS = 3500, VOICE_APPROVAL_MAX_MS = 6000;
+async function voiceApproval(action) {
+  if (!['search', 'cloud'].includes(action.type) || !$('speak').checked || !statusCache.stt) return;
+  if (rec?.wake) cancelListening();
+  if (rec || busy || starting) return;
+  let r;
+  try { r = await openRig(); await withTimeout(r.ctx.resume(), 3000, 'the audio did not start'); } catch { return; }
+  if (rec || busy) return;
+  // A one-time token for this card's window (Private mode only takes a spoken yes with it).
+  let token = '';
+  try { token = (await (await fetch('/api/approval-window', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id: action.id }) })).json()).token || ''; } catch { /* no window */ }
+  if (!token) { if (!rec && !keepRig()) closeRig(); return; }
+  if (rec || busy) return;
+  const chunks = [];
+  // Voice level, as in normal listening: if you are still talking when the 3.5 s end, Rafiq keeps listening
+  // until a short pause (at most 6 s), so a late or slow "موافق" is not cut in half (11 Dec: heard "موحف").
+  let noise = 1, lastLoud = 0, started = 0;
+  const me = { ctx: r.ctx, chunks, approval: true, onAudio: e => {
+    const d = e.inputBuffer.getChannelData(0);
+    chunks.push(new Float32Array(d));
+    let sum = 0; for (const v of d) sum += v * v;
+    const rms = Math.sqrt(sum / d.length);
+    face.level = rms;
+    noise = Math.min(noise, Math.max(rms, 0.002));
+    if (rms > Math.max(0.008, noise * 3)) lastLoud = Date.now();
+  } };
+  rec = me;
+  earcon(true); face.state('listening');
+  setState('👂 قول "موافق" أو "لأ"… | Say yes or no…');
+  started = Date.now();
+  await new Promise(done => setTimeout(done, VOICE_APPROVAL_MS));
+  while (rec === me && Date.now() - lastLoud < 500 && Date.now() - started < VOICE_APPROVAL_MAX_MS) await new Promise(done => setTimeout(done, 100));
+  if (rec !== me) return;   // a tap, or another listening session, took over
+  releaseRec();
+  if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;   // already tapped
+  let text = '';
+  try {
+    setState('writing down…');
+    const resp = await fetch(`/api/stt?lang=ar&mode=${mode}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: toPcm16(chunks, r.ctx.sampleRate).buffer, signal: AbortSignal.timeout(15000) });
+    text = (await resp.json()).text || '';
+  } catch { /* not heard: treated as no */ }
+  setState('');
+  if (!document.querySelector(`.card[data-id="${action.id}"]:not(.done)`)) return;
+  // Owner's choice 11 Dec: only a "no" word cancels. Silence or other talk leaves the card open (nothing is sent);
+  // a later "موافق" makes Rafiq ask again and listen again, or tap Approve.
+  const said = ApprovalWords.match(text);
+  if (said) await approve(action.id, said === 'yes', true, token);
+  else setState('الكارت لسه مفتوح: قول "موافق" أو دوس عليه | The card is still open');
+}
+
+// A soft, slow two-note sound while an approved web search runs. Settings: "Thinking sound" (on by default).
+// Silent when "Speak answers" is off. Made here with WebAudio: no sound file, nothing downloaded.
+const thinking = {
+  timer: null,
+  beat() {
+    try {
+      const ctx = getAudioCtx(), t = ctx.currentTime;
+      for (const [f, at] of [[523, 0], [659, 0.22]]) {
+        const o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'sine'; o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t + at);
+        g.gain.exponentialRampToValueAtTime(0.035, t + at + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + at + 0.6);
+        o.connect(g); g.connect(ctx.destination);
+        o.start(t + at); o.stop(t + at + 0.65);
+      }
+    } catch { /* no audio yet */ }
+  },
+  start() {
+    if (this.timer || !$('speak').checked || !$('thinkSound').checked) return;
+    this.beat();
+    this.timer = setInterval(() => this.beat(), 1800);
+  },
+  stop() { clearInterval(this.timer); this.timer = null; },
+};
 
 // Streams the answer: text shows while the model writes, and each finished sentence goes to the voice at once.
 async function send(text, spoken = false) {
@@ -209,6 +324,7 @@ async function send(text, spoken = false) {
   saveChat();
   addMsg('user', text);
   input.value = '';
+  input.style.height = '42px';
   // Cloud voice: say the first sentence at once, then the rest in ONE piece (smoother, no gaps between sentences).
   let live = null, shown = '', pending = '', streamed = false, firstSaid = false, rest = '';
   // Your own voice is made slower than real time, so it speaks the whole answer as ONE clip (no gaps).
@@ -235,7 +351,10 @@ async function send(text, spoken = false) {
       const head = pending.slice(0, m.index + m[1].length);
       if ((head.match(/[\p{L}\p{N}]+/gu) || []).length >= 4) return [pending.slice(0, m.index + m[0].length), head];
     }
-    return null;
+    // No comma yet: the first 8 words are the first piece. Karim needs about 4 s for any short piece but
+    // 9 s for a long sentence, so a short first piece starts the voice sooner (owner's choice 11 Dec).
+    const w = pending.match(FIRST_WORDS);
+    return w ? [w[0], w[1]] : null;
   };
   const shorter = (a, b) => (!a ? b : !b ? a : (b[0].length < a[0].length ? b : a));
   try {
@@ -258,7 +377,7 @@ async function send(text, spoken = false) {
         turnMark('firstWord');
         if (!live) { live = document.createElement('div'); live.className = 'msg ai'; log.appendChild(live); setState('answering…'); }
         shown += msg.delta; face.answer(shown);
-        live.textContent = shown;
+        live.textContent = Mizaj.wrapBidi(shown);
         live.dir = /[؀-ۿ]/.test(shown) ? 'rtl' : 'ltr';
         log.scrollTop = log.scrollHeight;
         pending += msg.delta;
@@ -274,24 +393,30 @@ async function send(text, spoken = false) {
     await handleResult(result || { error: 'no answer' }, streamed);
   } catch (e) {
     busy = false;
-    addMsg('assistant', `Error: ${e.message}`); face.state('error', e.message);
+    addMsg('assistant', `Error: ${friendlyError(e)}`); face.state('error', friendlyError(e));
   } finally { busy = false; setState(''); face.done(); }
 }
 
-async function approve(id, yes) {
+// voice: the answer came from the listening window, not a tap (the server refuses it for Private outbound cards).
+async function approve(id, yes, voice = false, windowToken = '') {
   if (busy) return;
+  if (rec?.approval) releaseRec();   // a tap during the listening window ends the window
+  const type = document.querySelector(`.card[data-id="${id}"]`)?.dataset.type;
   busy = true; setState(yes ? 'working…' : '');
   closeCards();
+  if (yes && type === 'search') thinking.start();
   try {
-    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode }) });
+    const r = await fetch('/api/approve', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ id, approve: yes, mode, voice, windowToken }) });
+    thinking.stop();
     busy = false;
     await handleResult(await r.json());
-  } finally { busy = false; setState(''); }
+  } catch (e) {
+    addMsg('assistant', `Error: ${friendlyError(e)}`); face.state('error', friendlyError(e));
+  } finally { thinking.stop(); busy = false; setState(''); }
 }
 
 // ---------- Speaking (Piper on this computer, one sentence at a time) ----------
 let speakingAudio = null;
-function cleanForSpeech(t) { return t.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/\p{Extended_Pictographic}/gu, '').replace(/[*_#`>|]/g, '').replace(/\[(.*?)\]\(.*?\)/g, '$1').replace(/https?:\/\/\S+/g, 'a link'); }
 
 // Speech queue: Piper starts on each sentence as soon as it is added; sentences play in order.
 const speech = {
@@ -331,9 +456,17 @@ const speech = {
   finished() { return this.playing ? this.idle : Promise.resolve(); },
 };
 
+// The first spoken piece ends after 8 words when there is no comma or sentence end before (see firstClause).
+const FIRST_WORDS = /^((?:\s*\S+){8})\s+/u;
 function speak(text) {
   if (onePiece()) return speech.add(text);   // one piece: smoother cloud voice
-  for (const s of cleanForSpeech(text).match(/[^.!?؟\n]+[.!?؟]*/g) || []) speech.add(s);
+  const parts = cleanForSpeech(text).match(/[^.!?؟\n]+[.!?؟]*/g) || [];
+  // A long first sentence: its first part (up to a comma after 4 words, or 8 words) is spoken first.
+  const first = parts[0] || '';
+  const comma = [...first.matchAll(/[,،;:]\s+/g)].find(m => (first.slice(0, m.index).match(/[\p{L}\p{N}]+/gu) || []).length >= 4);
+  const cut = comma ? comma.index + comma[0].length : (first.match(FIRST_WORDS)?.[0].length || 0);
+  if (cut && cut < first.length - 1) parts.splice(0, 1, first.slice(0, cut), first.slice(cut));
+  for (const s of parts) if (s.trim()) speech.add(s);
 }
 async function fetchTts(text) {
   try {
@@ -402,7 +535,7 @@ async function startListening(wake = false) {
   let heard = false, silentMs = 0, totalMs = 0, speechMs = 0, noise = 1;
   rec = { ctx, wake, chunks };
   lastMic = `${r.stream.getAudioTracks()[0]?.label || ''} @${ctx.sampleRate}Hz`;   // which microphone really records (for checking)
-  if (wake) setState('👂 Say "Hey EV"…');
+  if (wake) setState(`👂 Say "${wakeWords[0]}"…`);
   else { $('mic').classList.add('rec'); setState('listening…'); face.state('listening'); earcon(true); }
   const me = rec;
   rec.onAudio = e => {
@@ -464,7 +597,7 @@ async function stopListening(useIt = true) {
     setState('');
     if (error) { face.state('error', error); return addMsg('assistant', `Speech error: ${error}`); }
     if (text && !isEcho(text)) send(text, true); else face.done();
-  } catch (e) { setState(''); face.state('error', e.message); addMsg('assistant', `Speech error: ${e.message}`); }
+  } catch (e) { setState(''); face.state('error', friendlyError(e)); addMsg('assistant', `Speech error: ${friendlyError(e)}`); }
 }
 
 // Join the pieces. If the browser did not give 16 kHz, resample to 16 kHz (the server expects it).
@@ -487,11 +620,28 @@ function toPcm16(chunks, rate) {
   return pcm;
 }
 
-// ---------- "Hey EV" wake word ----------
-// When "Hey EV" is on, the page listens quietly. Each short piece of speech goes to LOCAL Whisper
-// (never to the cloud, never saved). Only a piece that starts with "Hey EV" / "هاي إيفي" wakes EV.
-//   "Hey EV"                   -> tone, then EV listens for your command
-//   "Hey EV, turn on the light" -> EV acts on "turn on the light" at once
+// ---------- Wake words ("يا رفيق", "رفيق", "Hey Rafiq" by default; edit them in Settings) ----------
+// When the toggle is on, the page listens quietly. Each short piece of speech goes to LOCAL Whisper
+// (never to the cloud, never saved). Only a piece that STARTS with one of your wake words wakes Rafiq.
+//   "يا رفيق"                    -> tone, then Rafiq listens for your command
+//   "يا رفيق، نور المكتب"         -> Rafiq acts on "نور المكتب" at once
+// The list is saved on this computer (data/wake-words.json), not in the browser.
+let wakeWords = ['يا رفيق'];
+function showWakeWords(words) {
+  wakeWords = words;
+  $('wakeLabel').textContent = words[0];
+  $('wakeToggle').title = `Rafiq listens locally for: ${words.join(', ')}. Nothing is saved until a wake word.`;
+  $('wakeWords').value = words.join(', ');
+}
+fetch('/api/wake-words').then(r => r.json()).then(w => showWakeWords(w.words)).catch(() => {});
+$('wakeSave').onclick = async () => {
+  const words = $('wakeWords').value.split(/[,،]/).map(s => s.trim()).filter(Boolean);
+  const r = await fetch('/api/wake-words', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ words }) });
+  const w = await r.json().catch(() => ({}));
+  if (!r.ok) { setState(w.error || 'Could not save the wake words.'); return; }
+  showWakeWords(w.words);
+  setState(`Wake words saved: ${w.words.join(', ')}`);
+};
 const wakeOn = () => $('wakeOn').checked;
 let wakeBusy = false;   // one wake check at a time: room talk must not make a queue in front of Whisper
 async function checkWake(pcm, endTime) {
@@ -501,7 +651,7 @@ async function checkWake(pcm, endTime) {
     const r = await fetch(`/api/stt?wake=1&lang=${$('lang').value}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: pcm.buffer, signal: AbortSignal.timeout(6000) });
     const w = await r.json();
     // Show what EV heard for a short time, so a miss is easy to see.
-    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "Hey EV"… (heard: ${w.heard.slice(0, 40)})`);
+    if (!w.wake && w.heard && wakeOn() && rec?.wake) setState(`👂 Say "${wakeWords[0]}"… (heard: ${w.heard.slice(0, 40)})`);
     if (!w.wake || !wakeOn() || busy) return;
     cancelListening();   // a new quiet listening may have started meanwhile
     lastSpeaker = w.speaker?.kind || 'unknown';
@@ -541,11 +691,27 @@ const statusCache = { stt: false, tts: false };
 async function refreshStatus() {
   try {
     const s = await (await fetch('/api/status')).json();
-    const set = (id, cls, tip) => { const el = $(id); el.className = `dot ${cls}`; el.title = tip; };
-    set('st-llm', s.llm.modelReady ? 'ok' : s.llm.running ? 'warn' : 'bad', s.llm.modelReady ? s.llm.model : s.llm.running ? `model ${s.llm.model} not pulled` : 'Ollama not running');
-    set('st-brain', s.brainPages ? 'ok' : 'bad', `${s.brainPages} pages`);
-    set('st-stt', s.stt ? 'ok' : 'bad', s.stt ? 'Whisper ready' : 'Whisper not running');
-    set('st-tts', s.tts ? 'ok' : 'bad', s.tts ? 'Piper ready' : 'Piper not running');
+    // Each dot: green/amber/red, and on hover (or tap) what it is and, when something is wrong, how to fix it.
+    const set = (id, cls, lines) => { const el = $(id); el.className = `dot ${cls}`; el.title = lines.filter(Boolean).join('\n'); };
+    const restart = 'Fix: close the Rafiq window and run "Start Assistant.cmd" again.';
+    const l = s.llm, warm = m => (l.loaded || []).some(n => n === m || n.startsWith(`${m}:`)) ? 'warm (loaded)' : 'cold (first answer is slower)';
+    set('st-llm', l.modelReady ? 'ok' : l.running ? 'warn' : 'bad', !l.running ? ['Model: Ollama is not running.', restart] : [
+      `Model: ${l.model}, ${l.modelReady ? warm(l.model) : 'NOT downloaded'}`,
+      l.arabicModel && `Arabic model: ${l.arabicModel.split('/').pop()}, ${l.arabicModelReady ? warm(l.arabicModel) : 'NOT downloaded'}`,
+      !l.modelReady && `Fix: run "ollama pull ${l.model}".`]);
+    set('st-brain', s.brainPages ? 'ok' : 'bad', [
+      `Brain: ${s.brainPages} pages of your notes (read only, never sent out)`,
+      s.brainBuiltAt && `Indexed at ${new Date(s.brainBuiltAt).toLocaleTimeString()}`,
+      !s.brainPages && 'Fix: check "brainDir" in config.json points to your notes folder.']);
+    set('st-stt', s.stt ? 'ok' : 'bad', [s.stt ? 'Ears: local Whisper is ready (port 10300).' : 'Ears: local Whisper is not running.', !s.stt && restart]);
+    const voice = s.karim ? 'Karim (local Egyptian voice, port 10202)' : s.tts ? 'Piper (backup: Karim is off)' : 'none';
+    set('st-tts', s.karim ? 'ok' : s.tts ? 'warn' : 'bad', [`Voice in use: ${voice}`, `Backup: Piper ${s.tts ? 'ready' : 'off'}; in Cloud mode also Edge.`,
+      !s.karim && s.karim !== null && restart]);
+    if (s.kiwix) set('st-kiwix', s.kiwix.up ? 'ok' : 'bad', [s.kiwix.up ? `Offline facts: Wikipedia (Kiwix), ${s.kiwix.books.join(', ') || 'no books found'}` : 'Offline facts: Kiwix is not running.',
+      !s.kiwix.up && 'Fix: run start-kiwix.ps1, or restart Rafiq.']);
+    const keys = [['Answers', s.cloudLlm], ['Hearing', s.cloudStt], ['ElevenLabs voice', s.cloudTts]];
+    set('st-keys', s.cloudLlm ? 'ok' : 'warn', ['Cloud key files (only used in Cloud mode; keys are never shown):',
+      ...keys.map(([n, on]) => `${n}: ${on ? 'yes' : 'no'}`), !s.cloudLlm && 'Fix: put the Groq key in secrets\\Groq.txt.']);
     statusCache.stt = s.stt; statusCache.tts = s.tts;
   } catch { /* server down */ }
 }
@@ -598,6 +764,10 @@ $('voiceBtn').onclick = openVoice;
 // Voice and speed: remembered in this browser only.
 const store = { get: k => { try { return localStorage.getItem(k); } catch { return null; } },
                 set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* private window */ } } };
+// Start fresh (9 Dec): voice and speed saved by older pages are dropped; new choices use "rafiq-" names.
+for (const k of ['voice', 'voice-cloud', 'rate']) { try { localStorage.removeItem(k); } catch { /* private window */ } }
+$('thinkSound').checked = store.get('rafiq-think-sound') !== 'off';
+$('thinkSound').onchange = () => store.set('rafiq-think-sound', $('thinkSound').checked ? 'on' : 'off');
 // Two voice lists: local Piper voices (Private) and ElevenLabs voices (Cloud). Each mode remembers its own choice.
 let voiceLists = null;
 function fillVoices() {
@@ -607,14 +777,15 @@ function fillVoices() {
   const sel = $('voice');
   sel.length = 0;
   for (const v of list) sel.add(new Option(v.label, v.id));
-  const saved = store.get(cloud ? 'voice-cloud' : 'voice');
-  sel.value = list.some(v => v.id === saved) ? saved : (cloud ? voiceLists.cloudDefault : voiceLists.default);
+  const saved = store.get(cloud ? 'rafiq-voice-cloud' : 'rafiq-voice');
+  const fallback = list.some(v => v.id === 'clear') ? 'clear' : (cloud ? voiceLists.cloudDefault : voiceLists.default);
+  sel.value = list.some(v => v.id === saved) ? saved : fallback;
   sel.title = cloud ? 'Cloud voices speak Arabic and English.' : 'Arabic answers always use the Arabic voice.';
 }
 let endSilenceMs = 800;
 fetch('/api/voices').then(r => r.json()).then(v => { voiceLists = v; if (v.endSilenceMs) endSilenceMs = v.endSilenceMs; fillVoices(); });
 $('voice').onchange = async () => {
-  store.set(mode === 'cloud' ? 'voice-cloud' : 'voice', $('voice').value);
+  store.set(mode === 'cloud' ? 'rafiq-voice-cloud' : 'rafiq-voice', $('voice').value);
   if ($('voice').value === 'my-voice') {
     // Your own voice is made on this computer. The first time, the model needs about 1.5 minutes to load.
     const s = await (await fetch('/api/voices')).json().catch(() => ({}));
@@ -628,11 +799,11 @@ $('voice').onchange = async () => {
   speak(mode === 'cloud' ? 'أهلاً، ده صوتي الجديد. This is my new voice.' : 'This is my new voice.');
 };
 const showRate = () => ($('rateVal').textContent = `${Number($('rate').value).toFixed(2)}×`);
-$('rate').value = store.get('rate') || '1';
+$('rate').value = store.get('rafiq-rate') || '1';
 showRate();
 $('lang').value = store.get('lang') || 'ar';
 $('lang').onchange = () => store.set('lang', $('lang').value);
-$('rate').oninput = () => { showRate(); store.set('rate', $('rate').value); };
+$('rate').oninput = () => { showRate(); store.set('rafiq-rate', $('rate').value); };
 
 // Microphone choice. A Bluetooth headset in "hands-free" mode gives phone-quality sound, which Whisper hears badly.
 async function fillMics() {
@@ -657,6 +828,8 @@ fillMics();
 
 refreshStatus();
 setInterval(refreshStatus, 10000);
+// Tap a dot (touch screens have no hover): show its details in the status line.
+for (const d of document.querySelectorAll('#status .dot')) d.onclick = () => setState(d.title.split('\n').join(' · '));
 // ---------- Saved chat (this browser only, on this computer) ----------
 // The chat stays after a page reload. "New chat" clears it.
 const CHAT_KEY = 'ev.chat.v1', CHAT_MAX = 200;
@@ -664,14 +837,13 @@ function saveChat() {
   if (history.length > CHAT_MAX) history.splice(0, history.length - CHAT_MAX);
   store.set(CHAT_KEY, JSON.stringify(history));
 }
-// What goes to the server. Cloud mode never sends: a Private message from an EARLIER visit (restored after a reload),
-// or a message that switched you to Private because it looked personal. Everything else works as before.
+// What goes to the server. Cloud mode only gets turns asked and answered in Cloud mode (see history.js).
 function chatToSend() {
-  // Cloud mode never gets: personal turns, Private turns from an earlier visit, or answers written from brain notes.
-  return history.filter(m => mode !== 'cloud' || !(m.personal || m.route === 'brain' || (m.restored && m.mode !== 'cloud')))
-    .slice(-30).map(m => ({ role: m.role, content: m.content }));
+  return chatHistoryFor(history, mode);
 }
-function hello() { addMsg('assistant', 'Hello. Ask me anything. I look in your brain first. I ask you before I do anything or send anything out of this network.'); }
+function hello() {
+  addMsg('assistant', 'Hello, I am Rafiq. Ask me anything. I look in your brain first, and I ask before I do an action or send anything out of this network.');
+}
 function restoreChat() {
   let saved = [];
   try { saved = JSON.parse(store.get(CHAT_KEY) || '[]'); } catch { saved = []; }
@@ -690,7 +862,15 @@ $('newChat').onclick = () => {
   history.length = 0; saveChat();
   log.textContent = '';
   hello();
+  input.focus();
 };
+
+// The composer grows with the text (up to a limit), so Arabic and multi-line messages stay comfortable.
+function growInput() {
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(150, Math.max(42, input.scrollHeight))}px`;
+}
+input.addEventListener('input', growInput);
 restoreChat();
 
 // ---------- Long-term memory (data/memory.json on this computer) ----------
@@ -747,13 +927,10 @@ $('who').onchange = () => store.set('who', $('who').value);
 // Cloud voices and "My voice" sound smoother when the answer is spoken in big pieces, not sentence by sentence.
 function onePiece() { return $('voice').value === 'my-voice'; }   // other voices: sentence by sentence, the first one starts at once
 
-// Simple page (owner's wish): only "I speak" is shown. The voice is always the clear voice,
-// the speed is always normal, and answers are always spoken.
-const SIMPLE = { voice: 'clear', rate: '1' };
+// Answers are always spoken. Voice and Speed are in Settings and saved as "rafiq-voice", "rafiq-voice-cloud"
+// and "rafiq-rate"; until you pick, it is the clear voice at 1.00x. Old "voice"/"voice-cloud"/"rate" are ignored.
 function applySimple() {
   $('speak').checked = true;
-  $('rate').value = SIMPLE.rate;
-  if ([...$('voice').options].some(o => o.value === SIMPLE.voice)) $('voice').value = SIMPLE.voice;
 }
 const _fillVoices = fillVoices;
 fillVoices = function () { _fillVoices(); applySimple(); };

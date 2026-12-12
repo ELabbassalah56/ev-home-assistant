@@ -2,6 +2,7 @@
 //   GET  /                      chat page (type or speak)
 //   POST /api/chat              {messages} -> {reply, route, sources, action}
 //   POST /api/approve           {id, approve} -> same shape as /api/chat
+//   POST /api/approval-window   {id} -> {token} for a spoken yes/no in the 3.5 s window (one use)
 //   POST /api/stt               raw 16 kHz 16-bit mono PCM -> {text}
 //   POST /api/tts               {text} -> audio/wav (mixed Arabic + English is joined into one WAV)
 //   POST /v1/audio/speech       OpenAI-style text to speech (WAV)
@@ -12,14 +13,18 @@
 //   GET  /api/learned           titles of saved cloud answers (data/learned/)
 //   GET  /api/memory            long-term facts (data/memory.json, local only)
 //   POST /api/memory            {text, cloud} add | {id, cloud} change | {id, delete: true} remove
+//   GET  /api/wake-words        {words} your wake words (data/wake-words.json, default يا رفيق, رفيق, Hey Rafiq)
+//   POST /api/wake-words        {words: [...]} save a new list
 // Mode: the page sends mode "private" or "cloud" with chat, stt, tts and approve. Missing or unknown = private (no cloud call).
 //   POST /v1/chat/completions   OpenAI-compatible entry point (for Home Assistant and other front ends)
 import http from 'node:http';
 import fs from 'node:fs/promises';
+import { mkdirSync, appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Brain } from './lib/brain.mjs';
 import { Gate } from './lib/gate.mjs';
+import { stripMarks } from './lib/mizaj.mjs';
 import { listLearned } from './lib/learned.mjs';
 import { Assistant } from './lib/assistant.mjs';
 import { ollamaStatus } from './lib/llm.mjs';
@@ -29,14 +34,30 @@ import { parseWav, resample, pcmBuffer } from './lib/audio.mjs';
 import { parseMultipart } from './lib/multipart.mjs';
 import { guessSpeaker } from './lib/pitch.mjs';
 import { scheduleBrainPush } from './lib/brainpush.mjs';
-import { matchWake, dropLeadingWake } from './lib/wake.mjs';
+import { kiwixBooks } from './lib/facts.mjs';
+import { matchWake, setWakeWords, cleanWakeWords, DEFAULT_WAKE_WORDS } from './lib/wake.mjs';
 import { Memory } from './lib/memory.mjs';
 import { sameOrigin } from './lib/guard.mjs';
 import { ModeSwitch } from './lib/mode.mjs';
-import { backupData } from './lib/safefile.mjs';
+import { backupData, writeFileAtomic } from './lib/safefile.mjs';
 
 const baseDir = path.dirname(fileURLToPath(import.meta.url));
 const cfg = JSON.parse(await fs.readFile(path.join(baseDir, 'config.json'), 'utf8'));
+
+// Errors nobody caught go to logs/server-crash.log, so a stopped server can be explained later (the window closes).
+// A failed promise is logged and the server keeps running; a thrown error stops it (start.ps1 starts it again).
+function logCrash(kind, err) {
+  const line = `${new Date().toISOString()} ${kind}: ${err?.stack || err}
+`;
+  console.error(line);
+  try { mkdirSync(path.join(baseDir, 'logs'), { recursive: true }); appendFileSync(path.join(baseDir, 'logs', 'server-crash.log'), line); } catch { /* nothing more to do */ }
+}
+process.on('unhandledRejection', err => logCrash('unhandled promise error', err));
+process.on('uncaughtException', err => { logCrash('crash', err); process.exit(1); });
+// Wake words: your own list from Settings, or the default ("يا رفيق", "رفيق", "Hey Rafiq").
+const wakeFile = path.join(baseDir, 'data', 'wake-words.json');
+let wakeWords = cleanWakeWords(JSON.parse(await fs.readFile(wakeFile, 'utf8').catch(() => 'null'))?.words) || DEFAULT_WAKE_WORDS;
+setWakeWords(wakeWords);
 const brain = new Brain(cfg.brainDir);
 const learnedDir = path.join(baseDir, 'data', 'learned');
 await fs.mkdir(learnedDir, { recursive: true });
@@ -394,8 +415,19 @@ const server = http.createServer(async (req, res) => {
         ollamaStatus(cfg.ollama), portOpen(cfg.stt.host, cfg.stt.port), portOpen(cfg.tts.host, cfg.tts.port),
         eg?.enabled ? portOpen(eg.host, eg.port) : false,
       ]);
+      // Details for the status dots (read only, only to services on this computer): which models are warm,
+      // the Karim voice, offline Wikipedia, and whether cloud key files exist (never the keys).
+      const ev = cfg.egyptianVoice, kw = cfg.facts?.kiwix;
+      const kwUrl = kw?.url ? new URL(kw.url) : null;
+      const [loaded, karim, kiwixUp] = await Promise.all([
+        fetch(`${cfg.ollama.url}/api/ps`, { signal: AbortSignal.timeout(2000) }).then(r => r.json()).then(j => (j.models || []).map(m => m.name)).catch(() => []),
+        ev?.enabled ? portOpen(ev.host, ev.port) : null,
+        kwUrl ? portOpen(kwUrl.hostname, Number(kwUrl.port) || 80) : null,
+      ]);
+      const kiwix = kwUrl ? { up: kiwixUp, books: kiwixUp ? Object.values(await kiwixBooks(kw)) : [] } : null;
       return json(res, 200, {
-        llm, stt, tts, ttsEgyptian, brainPages: brain.docs.length,
+        llm: { ...llm, loaded }, karim, kiwix, brainBuiltAt: brain.builtAt || null,
+        stt, tts, ttsEgyptian, brainPages: brain.docs.length,
         cloudTts: await cloudOn(cfg.cloudTts), cloudLlm: await cloudOn(cfg.cloudLlm), cloudStt: await cloudOn(cfg.cloudStt),
         myVoice: await myVoiceState(),
         homeAssistant: Boolean(cfg.homeAssistant.url), search: cfg.search.provider, learnedPages: learned.docs.length,
@@ -445,10 +477,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    // The page is about to listen 3.5 s for a spoken yes/no to this card: a one-time token for that answer.
+    if (req.method === 'POST' && url.pathname === '/api/approval-window') {
+      const { id } = JSON.parse(await readBody(req));
+      const token = assistant.openVoiceWindow(String(id || ''));
+      return token ? json(res, 200, { token }) : json(res, 404, { error: 'That request is no longer open.' });
+    }
     if (req.method === 'POST' && url.pathname === '/api/approve') {
-      const { id, approve, mode } = JSON.parse(await readBody(req));
+      const { id, approve, mode, voice, windowToken } = JSON.parse(await readBody(req));
       const t0 = Date.now();
-      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode) });
+      // voice: the yes/no came from the 3.5 s listening window, not a tap. In Private mode it needs that window's token.
+      const r = await assistant.decide(id, Boolean(approve), { cloud: isCloud(mode), byVoice: Boolean(voice), windowToken: String(windowToken || '') });
       logRequest(req, { path: 'approve', mode: cloudSwitchOn() ? 'cloud' : 'private', approved: Boolean(approve), by: r.by, route: r.route, totalMs: Date.now() - t0 });
       return json(res, 200, r);
     }
@@ -457,16 +496,16 @@ const server = http.createServer(async (req, res) => {
       const pcm = await readBody(req);
       if (url.searchParams.get('wake') !== '1') logRequest(req, { path: 'stt', asked: url.searchParams.get('mode'), mode: cloudSwitchOn() && url.searchParams.get('mode') === 'cloud' ? 'cloud' : 'private' });
       if (pcm.length < 3200) return json(res, 200, { text: '' });
-      // "Hey EV" listening: the room sound ALWAYS stays on this computer (local Whisper, also in Cloud mode),
-      // and it is NOT saved. Only a piece that starts with "Hey EV" is used.
-      // Whisper hears the English name "EV" best in English mode ("Hey, Evie!"); Arabic mode writes "هي فيه", "عزيزي".
-      // So: English first, then Arabic. A hit with a command after it is written again in your language.
+      // Wake-word listening: the room sound ALWAYS stays on this computer (local Whisper, also in Cloud mode),
+      // and it is NOT saved. Only a piece that starts with one of your wake words is used.
+      // Whisper listens in the page's "I speak" language: Arabic mode writes "يا رفيق" well ("يا رفيقى، الساعة كم؟"),
+      // English mode wrote it as "Yeah, Rafiq" and "Hey Rafiq" as "Hey. Roughly." (test with Rafiq's voice, 9 Dec).
       if (url.searchParams.get('wake') === '1') {
         if (voicedSeconds(pcm) < 0.2) return json(res, 200, { wake: false, rest: '', heard: '' });
         const hear = async l => { const t = await transcribe({ ...cfg.stt, language: l }, pcm, 16000); return HALLUCINATIONS.some(h => h.test(t)) ? '' : t; };
         // ONE Whisper pass only (speed). English mode writes the name well ("Hey Evie"), and it still writes
         // an Arabic command in Arabic ("Hey Evie، نور المكتب"). A second pass made each check 4-5 s slower.
-        const heard = await hear('en'), hit = matchWake(heard);
+        const heard = await hear(url.searchParams.get('lang') === 'en' ? 'en' : 'ar'), hit = matchWake(heard);
         const rest = hit?.rest || '';
         console.log(`[wake] ${hit ? 'WAKE' : 'no'}: "${heard.slice(0, 80)}"`);
         return json(res, 200, { wake: Boolean(hit), rest, heard, speaker: guessSpeaker(pcm, 16000) });
@@ -500,7 +539,7 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === 'POST' && url.pathname === '/api/tts') {
       const { text, voice, mode } = JSON.parse(await readBody(req));
-      const audio = await cachedSpeak(String(text || '').slice(0, 2000), voice, mode);
+      const audio = await cachedSpeak(stripMarks(String(text || '')).slice(0, 2000), voice, mode);   // no direction marks to any voice engine
       res.writeHead(200, { 'content-type': 'audio/wav' });
       return res.end(audio);
     }
@@ -577,9 +616,21 @@ const server = http.createServer(async (req, res) => {
       return json(res, 200, { ok: true });
     }
 
+    if (req.method === 'GET' && url.pathname === '/api/wake-words') {
+      return json(res, 200, { words: wakeWords, defaults: DEFAULT_WAKE_WORDS });
+    }
+    if (req.method === 'POST' && url.pathname === '/api/wake-words') {
+      const words = cleanWakeWords(JSON.parse(await readBody(req, 4000)).words);
+      if (!words) return json(res, 400, { error: 'Give 1 to 10 wake words, each up to 4 words.' });
+      await writeFileAtomic(wakeFile, JSON.stringify({ words }, null, 2));
+      wakeWords = words; setWakeWords(words);
+      console.log(`[wake] new wake words: ${words.join(' | ')}`);
+      return json(res, 200, { words });
+    }
+
     if (req.method === 'GET' && url.pathname === '/api/voices') {
       // "My voice" is local, so it is offered in both lists.
-      const mine = [{ id: CLEAR_VOICE, label: 'Clear voice (Egyptian Arabic + English)' }, ...(cfg.myVoice?.enabled ? [{ id: MY_VOICE, label: 'My voice (local, from my recording)' }] : [])];
+      const mine = [{ id: CLEAR_VOICE, label: 'Karim — Egyptian (Arabic + English)' }, ...(cfg.myVoice?.enabled ? [{ id: MY_VOICE, label: 'My voice (local, from my recording)' }] : [])];
       return json(res, 200, {
         voices: [...mine, ...cfg.tts.voices], default: cfg.tts.voice,
         cloudVoices: [...mine, ...(cfg.cloudTts?.voices || [])], cloudDefault: cfg.cloudTts?.voiceId,
